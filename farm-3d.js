@@ -14,6 +14,14 @@
         let plantMeshes3D = [];
         let fruitMeshes3D = [];
         let waterParticles3D = null;
+        let waterParticleVelocities = [];
+        let sprinklerHeads3D = [];
+        let cloudGroups3D = [];
+        let windTurbineRotor3D = null;
+        let riverMesh3D = null;
+        let nightLampLights3D = [];
+        let nightLampBulbs3D = [];
+        let sunHaloMesh3D = null;
         let sprinklerOn3D = true;
         let isNightMode3D = false;
         let autoRotate3D = true;
@@ -25,13 +33,16 @@
         let greenhouseMesh3D = null;
         let showGreenhouseFrame = false;
 
-        // Orbit Camera State
+        // Smooth Orbit Camera State
         let camTheta = 0.65;
         let camPhi = 0.92;
         let camRadius = 26;
-        let camTarget = { x: 0, y: 0.5, z: 0 };
+        let targetCamRadius = 26;
+        let camTarget = { x: 0, y: 0.6, z: 0 };
+        let desiredCamTarget = { x: 0, y: 0.6, z: 0 };
         let isDragging3D = false;
         let prevMouse3D = { x: 0, y: 0 };
+        let clock3D = 0;
 
         function initOrResize3DFarm() {
             const container = document.getElementById('threeCanvasContainer');
@@ -45,63 +56,201 @@
                 threeScene.background = new THREE.Color(0xdbeafe);
                 threeScene.fog = new THREE.FogExp2(0xe0f2fe, 0.005);
 
-                threeCamera = new THREE.PerspectiveCamera(45, w / h, 0.5, 140);
+                threeCamera = new THREE.PerspectiveCamera(45, w / h, 0.5, 160);
                 threeRenderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
                 threeRenderer.setSize(w, h);
-                // จำกัด PixelRatio ไม่เกิน 1.25 และปิด ShadowMap เพื่อลดภาระ GPU และทำให้หมุนลื่นไหลไม่แล็ค
-                threeRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+                threeRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
                 threeRenderer.shadowMap.enabled = false;
                 container.innerHTML = '';
                 container.appendChild(threeRenderer.domElement);
 
                 // Bright Morning Sunlight & Sky Hemisphere Lighting
-                ambientLight3D = new THREE.AmbientLight(0xffffff, 1.3);
+                ambientLight3D = new THREE.AmbientLight(0xffffff, 1.2);
                 threeScene.add(ambientLight3D);
 
-                hemiLight3D = new THREE.HemisphereLight(0xffffff, 0xbbf7d0, 1.0);
+                hemiLight3D = new THREE.HemisphereLight(0xe0f2fe, 0x86efac, 1.05);
                 hemiLight3D.position.set(0, 35, 0);
                 threeScene.add(hemiLight3D);
 
-                dirLight3D = new THREE.DirectionalLight(0xfffbeb, 1.5);
+                dirLight3D = new THREE.DirectionalLight(0xfffbeb, 1.55);
                 dirLight3D.position.set(18, 28, 16);
                 dirLight3D.castShadow = false;
                 threeScene.add(dirLight3D);
 
-                // Morning Sun Sphere in the Sky
-                const sunGeo = new THREE.SphereGeometry(2.2, 16, 16);
+                // Morning Sun Sphere + Warm Glow Halo in the Sky
+                const sunGeo = new THREE.SphereGeometry(2.1, 16, 16);
                 const sunMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
                 sunMesh3D = new THREE.Mesh(sunGeo, sunMat);
                 sunMesh3D.position.set(18, 22, -18);
                 threeScene.add(sunMesh3D);
 
-                greenhouseLight3D = new THREE.PointLight(0xa855f7, 0.0, 18);
-                greenhouseLight3D.position.set(6, 4.5, -5.5);
+                const haloGeo = new THREE.SphereGeometry(3.2, 16, 16);
+                const haloMat = new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.28 });
+                sunHaloMesh3D = new THREE.Mesh(haloGeo, haloMat);
+                sunHaloMesh3D.position.copy(sunMesh3D.position);
+                threeScene.add(sunHaloMesh3D);
+
+                // Floating 3D Clouds
+                cloudGroups3D = [];
+                const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.92 });
+                const cloudSphereGeo = new THREE.SphereGeometry(1, 8, 6);
+                [
+                    { x: -12, y: 15.5, z: -14, s: 1.2 },
+                    { x: 4, y: 17.0, z: -16, s: 1.45 },
+                    { x: 14, y: 14.8, z: -8, s: 1.05 },
+                    { x: -16, y: 16.2, z: 4, s: 1.1 }
+                ].forEach(cCfg => {
+                    const cg = new THREE.Group();
+                    [
+                        { ox: 0, oy: 0, oz: 0, sx: 1.8, sy: 0.95, sz: 1.2 },
+                        { ox: -1.2, oy: -0.15, oz: 0.2, sx: 1.2, sy: 0.75, sz: 0.95 },
+                        { ox: 1.3, oy: -0.1, oz: -0.15, sx: 1.3, sy: 0.8, sz: 1.0 }
+                    ].forEach(p => {
+                        const puff = new THREE.Mesh(cloudSphereGeo, cloudMat);
+                        puff.scale.set(p.sx, p.sy, p.sz);
+                        puff.position.set(p.ox, p.oy, p.oz);
+                        cg.add(puff);
+                    });
+                    cg.position.set(cCfg.x, cCfg.y, cCfg.z);
+                    cg.scale.setScalar(cCfg.s);
+                    threeScene.add(cg);
+                    cloudGroups3D.push({ group: cg, baseX: cCfg.x, speed: 0.008 + Math.random() * 0.006 });
+                });
+
+                greenhouseLight3D = new THREE.PointLight(0xd946ef, 0.0, 20);
+                greenhouseLight3D.position.set(6.2, 4.2, -4.8);
                 threeScene.add(greenhouseLight3D);
 
-                // Base Ground Island (Farmland)
-                const groundGeo = new THREE.BoxGeometry(28, 1.2, 22);
-                const groundMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
-                const ground = new THREE.Mesh(groundGeo, groundMat);
-                ground.position.y = -0.6;
-                ground.receiveShadow = true;
-                threeScene.add(ground);
+                // Layered Ground Island (Subsoil + Topsoil Grass + Shoreline Stones)
+                const subGround = new THREE.Mesh(
+                    new THREE.BoxGeometry(29.2, 1.3, 23.2),
+                    new THREE.MeshLambertMaterial({ color: 0x475569 })
+                );
+                subGround.position.y = -0.7;
+                threeScene.add(subGround);
 
-                // Bright Lush Morning Grass Top Surface
-                const grassGeo = new THREE.PlaneGeometry(27, 21);
-                const grassMat = new THREE.MeshLambertMaterial({ color: 0x4ade80 });
-                const grass = new THREE.Mesh(grassGeo, grassMat);
-                grass.rotation.x = -Math.PI / 2;
-                grass.position.y = 0.02;
+                const grass = new THREE.Mesh(
+                    new THREE.BoxGeometry(28.4, 0.24, 22.4),
+                    new THREE.MeshLambertMaterial({ color: 0x4ade80 })
+                );
+                grass.position.y = -0.02;
                 threeScene.add(grass);
 
-                // Mekong River Strip along the front edge (เอกลักษณ์ริมโขง จ.นครพนม)
-                const riverGeo = new THREE.BoxGeometry(28, 0.35, 3.2);
-                const riverMat = new THREE.MeshPhongMaterial({ color: 0x0284c7, shininess: 90 });
-                const river = new THREE.Mesh(riverGeo, riverMat);
-                river.position.set(0, -0.05, 11.2);
-                threeScene.add(river);
+                // Central Cross-Pathway with Stepping Stones
+                const pathMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
+                const pathEW = new THREE.Mesh(new THREE.BoxGeometry(26.5, 0.06, 1.55), pathMat);
+                pathEW.position.set(0, 0.11, -0.15);
+                threeScene.add(pathEW);
 
-                // Build 4 Farm Plots (2x2 Grid)
+                const pathNS = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.06, 18.8), pathMat);
+                pathNS.position.set(0, 0.11, -0.15);
+                threeScene.add(pathNS);
+
+                const stoneMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8 });
+                for (let s = -11; s <= 11; s += 1.6) {
+                    if (Math.abs(s) < 0.8) continue;
+                    const st1 = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.08, 0.95), stoneMat);
+                    st1.position.set(s, 0.13, -0.15);
+                    threeScene.add(st1);
+                }
+                for (let s = -8; s <= 8; s += 1.6) {
+                    const st2 = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.08, 0.95), stoneMat);
+                    st2.position.set(0, 0.13, s - 0.15);
+                    threeScene.add(st2);
+                }
+
+                // Wooden Perimeter Farm Fence (Back & Sides)
+                const fencePostGeo = new THREE.BoxGeometry(0.18, 0.85, 0.18);
+                const fenceMat = new THREE.MeshLambertMaterial({ color: 0x92400e });
+                const railMat = new THREE.MeshLambertMaterial({ color: 0xb45309 });
+                for (let fx = -13.4; fx <= 13.4; fx += 2.68) {
+                    const post = new THREE.Mesh(fencePostGeo, fenceMat);
+                    post.position.set(fx, 0.5, -10.8);
+                    threeScene.add(post);
+                }
+                const backRailTop = new THREE.Mesh(new THREE.BoxGeometry(27.0, 0.1, 0.1), railMat);
+                backRailTop.position.set(0, 0.78, -10.8);
+                threeScene.add(backRailTop);
+                const backRailMid = new THREE.Mesh(new THREE.BoxGeometry(27.0, 0.1, 0.1), railMat);
+                backRailMid.position.set(0, 0.45, -10.8);
+                threeScene.add(backRailMid);
+
+                // Mekong River Strip + Embankment Rocks along the front edge
+                const riverGeo = new THREE.BoxGeometry(29.2, 0.4, 3.8);
+                const riverMat = new THREE.MeshPhongMaterial({ color: 0x0284c7, shininess: 110, specular: 0xbae6fd });
+                riverMesh3D = new THREE.Mesh(riverGeo, riverMat);
+                riverMesh3D.position.set(0, -0.12, 12.6);
+                threeScene.add(riverMesh3D);
+
+                const rockGeo = new THREE.DodecahedronGeometry(0.45, 0);
+                const rockMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
+                for (let rx = -13.2; rx <= 13.2; rx += 1.85) {
+                    const rock = new THREE.Mesh(rockGeo, rockMat);
+                    rock.scale.set(1.2, 0.65, 1.0);
+                    rock.position.set(rx + (Math.sin(rx) * 0.2), 0.12, 10.85 + Math.cos(rx) * 0.15);
+                    rock.rotation.y = rx;
+                    threeScene.add(rock);
+                }
+
+                // Smart Farm Solar Panel & IoT Weather Station (Back-Center Hub)
+                const hubGroup = new THREE.Group();
+                hubGroup.position.set(0, 0.12, -9.5);
+                const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 3.6, 10), new THREE.MeshLambertMaterial({ color: 0xcbd5e1 }));
+                mast.position.y = 1.8;
+                hubGroup.add(mast);
+                // Solar Panel
+                const solarMount = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.08, 1.15), new THREE.MeshPhongMaterial({ color: 0x1e3a8a, shininess: 95 }));
+                solarMount.position.set(-0.9, 1.8, 0);
+                solarMount.rotation.x = 0.45;
+                hubGroup.add(solarMount);
+                // Wind Anemometer Rotor
+                windTurbineRotor3D = new THREE.Group();
+                windTurbineRotor3D.position.set(0, 3.65, 0);
+                const hubCap = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), new THREE.MeshLambertMaterial({ color: 0xf8fafc }));
+                windTurbineRotor3D.add(hubCap);
+                for (let b = 0; b < 3; b++) {
+                    const arm = new THREE.Group();
+                    arm.rotation.y = (b * Math.PI * 2) / 3;
+                    const rod = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.04, 0.04), new THREE.MeshLambertMaterial({ color: 0x94a3b8 }));
+                    rod.position.x = 0.28;
+                    const cup = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), new THREE.MeshLambertMaterial({ color: 0xef4444 }));
+                    cup.position.x = 0.56;
+                    arm.add(rod);
+                    arm.add(cup);
+                    windTurbineRotor3D.add(arm);
+                }
+                hubGroup.add(windTurbineRotor3D);
+                threeScene.add(hubGroup);
+
+                // Night Pathway Lamps (4 corners of central intersection)
+                nightLampLights3D = [];
+                nightLampBulbs3D = [];
+                const lampPoleGeo = new THREE.CylinderGeometry(0.05, 0.07, 1.85, 8);
+                const lampPoleMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+                const bulbGeo = new THREE.SphereGeometry(0.14, 8, 8);
+                [
+                    { x: -1.1, z: -1.1 },
+                    { x: 1.1, z: -1.1 },
+                    { x: -1.1, z: 0.9 },
+                    { x: 1.1, z: 0.9 }
+                ].forEach(lp => {
+                    const pole = new THREE.Mesh(lampPoleGeo, lampPoleMat);
+                    pole.position.set(lp.x, 1.0, lp.z);
+                    threeScene.add(pole);
+
+                    const bMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
+                    const bulb = new THREE.Mesh(bulbGeo, bMat);
+                    bulb.position.set(lp.x, 1.98, lp.z);
+                    threeScene.add(bulb);
+                    nightLampBulbs3D.push(bMat);
+
+                    const pLight = new THREE.PointLight(0xfde047, 0.0, 9);
+                    pLight.position.set(lp.x, 2.0, lp.z);
+                    threeScene.add(pLight);
+                    nightLampLights3D.push(pLight);
+                });
+
+                // Build 4 Farm Plots (2x2 Grid) with Raised Timber Borders, Irrigation Pipes & Rotating Sprinklers
                 const plotConfigs = [
                     { id: 1, x: -6.2, z: -4.8, type: 'yangna', soilColor: 0x78350f },
                     { id: 2, x: 6.2, z: -4.8, type: 'teak', soilColor: 0x5a3818 },
@@ -109,30 +258,98 @@
                     { id: 4, x: 6.2, z: 4.5, type: 'kankrao', soilColor: 0x713f12 }
                 ];
 
+                sprinklerHeads3D = [];
+                const timberMat = new THREE.MeshLambertMaterial({ color: 0x92400e });
+                const pipeMat = new THREE.MeshLambertMaterial({ color: 0x0284c7 });
+                const sensorPoleMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
+                const sensorLedMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+
                 plotConfigs.forEach(cfg => {
                     // Raised Soil Bed
-                    const bedGeo = new THREE.BoxGeometry(9.6, 0.45, 7.2);
-                    const bedMat = new THREE.MeshLambertMaterial({ color: cfg.soilColor });
-                    const bed = new THREE.Mesh(bedGeo, bedMat);
+                    const bed = new THREE.Mesh(
+                        new THREE.BoxGeometry(9.6, 0.45, 7.2),
+                        new THREE.MeshLambertMaterial({ color: cfg.soilColor })
+                    );
                     bed.position.set(cfg.x, 0.22, cfg.z);
                     threeScene.add(bed);
 
-                    // Optional translucent nursery dome for Plot 2 (ซ่อนกรอบขาวออกตามที่ผู้ใช้ต้องการ แต่สามารถเปิดได้หากต้องการดูโรงเรือน)
-                    if (cfg.id === 2) {
-                        const ghGeo = new THREE.BoxGeometry(9.8, 3.8, 7.4);
-                        const ghMat = new THREE.MeshPhongMaterial({
-                            color: 0xe0f2fe,
-                            transparent: true,
-                            opacity: 0.18,
-                            shininess: 90
-                        });
-                        greenhouseMesh3D = new THREE.Mesh(ghGeo, ghMat);
-                        greenhouseMesh3D.position.set(cfg.x, 2.1, cfg.z);
-                        greenhouseMesh3D.visible = showGreenhouseFrame;
-                        threeScene.add(greenhouseMesh3D);
+                    // Timber Frame Borders around each plot
+                    const borderFBGeo = new THREE.BoxGeometry(9.85, 0.52, 0.18);
+                    const borderLRGeo = new THREE.BoxGeometry(0.18, 0.52, 7.38);
+                    const bFront = new THREE.Mesh(borderFBGeo, timberMat);
+                    bFront.position.set(cfg.x, 0.26, cfg.z + 3.62);
+                    const bBack = new THREE.Mesh(borderFBGeo, timberMat);
+                    bBack.position.set(cfg.x, 0.26, cfg.z - 3.62);
+                    const bLeft = new THREE.Mesh(borderLRGeo, timberMat);
+                    bLeft.position.set(cfg.x - 4.84, 0.26, cfg.z);
+                    const bRight = new THREE.Mesh(borderLRGeo, timberMat);
+                    bRight.position.set(cfg.x + 4.84, 0.26, cfg.z);
+                    threeScene.add(bFront, bBack, bLeft, bRight);
+
+                    // Blue PVC Drip Irrigation Lines (3 rows)
+                    for (let r = -1; r <= 1; r++) {
+                        const pipe = new THREE.Mesh(
+                            new THREE.CylinderGeometry(0.035, 0.035, 8.8, 6),
+                            pipeMat
+                        );
+                        pipe.rotation.z = Math.PI / 2;
+                        pipe.position.set(cfg.x, 0.47, cfg.z + r * 2.05 + 0.35);
+                        threeScene.add(pipe);
                     }
 
-                    // จัดวางต้นไม้ 3x3 ต้นต่อแปลง (รวม 4 แปลง = 36 ต้น ไม่มีแปลงตรงกลาง) เพื่อให้โปร่งสวยงามและลดอาการแล็ค
+                    // Rotating 3D Sprinkler Stand in center of each plot
+                    const spStand = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 1.1, 8), pipeMat);
+                    spStand.position.set(cfg.x, 0.95, cfg.z);
+                    threeScene.add(spStand);
+
+                    const spHead = new THREE.Group();
+                    spHead.position.set(cfg.x, 1.52, cfg.z);
+                    const spBar = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.06, 0.06), new THREE.MeshLambertMaterial({ color: 0xfacc15 }));
+                    spHead.add(spBar);
+                    threeScene.add(spHead);
+                    sprinklerHeads3D.push({ head: spHead, x: cfg.x, z: cfg.z });
+
+                    // IoT Soil Sensor Stake at corner of each plot
+                    const sStake = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.15, 6), sensorPoleMat);
+                    sStake.position.set(cfg.x + 4.2, 0.95, cfg.z + 3.0);
+                    const sBox = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.32, 0.18), new THREE.MeshLambertMaterial({ color: 0x0f172a }));
+                    sBox.position.set(cfg.x + 4.2, 1.5, cfg.z + 3.0);
+                    const sLed = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), sensorLedMat);
+                    sLed.position.set(cfg.x + 4.2, 1.68, cfg.z + 3.0);
+                    threeScene.add(sStake, sBox, sLed);
+
+                    // Realistic Arched Hoop Greenhouse Dome for Plot 2 (toggleable)
+                    if (cfg.id === 2) {
+                        const ghGroup = new THREE.Group();
+                        ghGroup.position.set(cfg.x, 0.45, cfg.z);
+                        const archGeo = new THREE.CylinderGeometry(3.75, 3.75, 9.8, 16, 1, false, 0, Math.PI);
+                        archGeo.rotateZ(Math.PI / 2);
+                        const archMat = new THREE.MeshPhongMaterial({
+                            color: 0xe0f2fe,
+                            transparent: true,
+                            opacity: 0.22,
+                            shininess: 100,
+                            side: THREE.DoubleSide
+                        });
+                        const dome = new THREE.Mesh(archGeo, archMat);
+                        dome.scale.set(1, 0.95, 1);
+                        ghGroup.add(dome);
+
+                        // Metal Ribs
+                        const ribMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+                        [-4.8, -2.4, 0, 2.4, 4.8].forEach(rx => {
+                            const ribGeo = new THREE.TorusGeometry(3.76, 0.055, 6, 18, Math.PI);
+                            ribGeo.rotateY(Math.PI / 2);
+                            const rib = new THREE.Mesh(ribGeo, ribMat);
+                            rib.position.x = rx;
+                            ghGroup.add(rib);
+                        });
+                        ghGroup.visible = showGreenhouseFrame;
+                        greenhouseMesh3D = ghGroup;
+                        threeScene.add(ghGroup);
+                    }
+
+                    // จัดวางต้นไม้ 3x3 ต้นต่อแปลง (รวม 4 แปลง = 36 ต้น)
                     for (let r = -1; r <= 1; r++) {
                         for (let c = -1; c <= 1; c++) {
                             const px = cfg.x + c * 2.75;
@@ -144,21 +361,32 @@
                     }
                 });
 
-                // 3D Water Sprinkler Particle System (ปรับจำนวนอนุภาคให้ลื่นไหล)
-                const particleCount = 110;
+                // 3D Water Sprinkler Particle System (Radial Spray from each Plot Sprinkler)
+                const particleCount = 160;
                 const pGeo = new THREE.BufferGeometry();
                 const positions = new Float32Array(particleCount * 3);
+                waterParticleVelocities = [];
                 for (let i = 0; i < particleCount; i++) {
-                    positions[i * 3] = (Math.random() - 0.5) * 22;
-                    positions[i * 3 + 1] = Math.random() * 5.5 + 0.6;
-                    positions[i * 3 + 2] = (Math.random() - 0.5) * 16;
+                    const sp = sprinklerHeads3D[i % sprinklerHeads3D.length];
+                    const angle = Math.random() * Math.PI * 2;
+                    const speed = 0.045 + Math.random() * 0.055;
+                    const life = Math.random();
+                    positions[i * 3] = sp.x + Math.cos(angle) * speed * life * 45;
+                    positions[i * 3 + 1] = 1.55 + Math.sin(life * Math.PI) * 1.3;
+                    positions[i * 3 + 2] = sp.z + Math.sin(angle) * speed * life * 45;
+                    waterParticleVelocities.push({
+                        spIdx: i % sprinklerHeads3D.length,
+                        vx: Math.cos(angle) * speed,
+                        vz: Math.sin(angle) * speed,
+                        vy: 0.075 + Math.random() * 0.045
+                    });
                 }
                 pGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
                 const pMat = new THREE.PointsMaterial({
                     color: 0x38bdf8,
-                    size: 0.22,
+                    size: 0.2,
                     transparent: true,
-                    opacity: 0.85
+                    opacity: 0.88
                 });
                 waterParticles3D = new THREE.Points(pGeo, pMat);
                 threeScene.add(waterParticles3D);
@@ -181,7 +409,7 @@
                 });
                 domEl.addEventListener('wheel', e => {
                     e.preventDefault();
-                    camRadius = Math.max(10, Math.min(42, camRadius + e.deltaY * 0.015));
+                    targetCamRadius = Math.max(9, Math.min(42, targetCamRadius + e.deltaY * 0.015));
                 }, { passive: false });
 
                 // Touch support for mobile
@@ -245,9 +473,17 @@
                 threeAnimId = requestAnimationFrame(animate);
                 if (!threeRenderer || !threeScene || !threeCamera) return;
 
+                clock3D += 0.025;
+
                 if (autoRotate3D && !isDragging3D) {
-                    camTheta += 0.003;
+                    camTheta += 0.0028;
                 }
+
+                // Smooth Damped Camera Transition
+                camRadius += (targetCamRadius - camRadius) * 0.10;
+                camTarget.x += (desiredCamTarget.x - camTarget.x) * 0.10;
+                camTarget.y += (desiredCamTarget.y - camTarget.y) * 0.10;
+                camTarget.z += (desiredCamTarget.z - camTarget.z) * 0.10;
 
                 // Update camera position from spherical coordinates
                 threeCamera.position.x = camTarget.x + camRadius * Math.sin(camPhi) * Math.sin(camTheta);
@@ -255,15 +491,62 @@
                 threeCamera.position.z = camTarget.z + camRadius * Math.sin(camPhi) * Math.cos(camTheta);
                 threeCamera.lookAt(camTarget.x, camTarget.y, camTarget.z);
 
-                // Animate falling sprinkler water droplets
+                // Animate IoT Weather Station Anemometer Rotor
+                if (windTurbineRotor3D) {
+                    windTurbineRotor3D.rotation.y += 0.07;
+                }
+
+                // Animate Floating Clouds
+                if (cloudGroups3D && cloudGroups3D.length) {
+                    cloudGroups3D.forEach(c => {
+                        c.group.position.x += c.speed;
+                        if (c.group.position.x > 20) c.group.position.x = -20;
+                    });
+                }
+
+                // Gentle Mekong River Wave Bobbing
+                if (riverMesh3D) {
+                    riverMesh3D.position.y = -0.12 + Math.sin(clock3D * 1.4) * 0.03;
+                }
+
+                // Gentle Wind Sway on Botanical Trees
+                if (plantMeshes3D && plantMeshes3D.length) {
+                    for (let t = 0; t < plantMeshes3D.length; t++) {
+                        const root = plantMeshes3D[t].rootGroup;
+                        if (root) {
+                            root.rotation.z = Math.sin(clock3D * 1.2 + t * 0.7) * 0.015;
+                        }
+                    }
+                }
+
+                // Animate Rotating Sprinkler Heads & Radial Parabolic Water Spray
+                if (sprinklerOn3D && sprinklerHeads3D.length) {
+                    sprinklerHeads3D.forEach(sp => {
+                        sp.head.rotation.y += 0.15;
+                    });
+                }
                 if (waterParticles3D) {
                     waterParticles3D.visible = sprinklerOn3D;
-                    if (sprinklerOn3D) {
+                    if (sprinklerOn3D && waterParticleVelocities.length) {
                         const posAttr = waterParticles3D.geometry.attributes.position;
                         for (let i = 0; i < posAttr.count; i++) {
-                            let y = posAttr.getY(i) - 0.12;
-                            if (y < 0.4) y = 5.6;
-                            posAttr.setY(i, y);
+                            const vel = waterParticleVelocities[i];
+                            let x = posAttr.getX(i) + vel.vx;
+                            let y = posAttr.getY(i) + vel.vy;
+                            let z = posAttr.getZ(i) + vel.vz;
+                            vel.vy -= 0.0042;
+                            if (y < 0.45) {
+                                const sp = sprinklerHeads3D[vel.spIdx];
+                                const a = Math.random() * Math.PI * 2;
+                                const spd = 0.045 + Math.random() * 0.055;
+                                x = sp.x;
+                                y = 1.54;
+                                z = sp.z;
+                                vel.vx = Math.cos(a) * spd;
+                                vel.vz = Math.sin(a) * spd;
+                                vel.vy = 0.075 + Math.random() * 0.045;
+                            }
+                            posAttr.setXYZ(i, x, y, z);
                         }
                         posAttr.needsUpdate = true;
                     }
@@ -872,22 +1155,28 @@
                     threeScene.fog = new THREE.FogExp2(0x020617, 0.015);
                     ambientLight3D.intensity = 0.25;
                     if (hemiLight3D) hemiLight3D.intensity = 0.15;
-                    dirLight3D.intensity = 0.2;
-                    greenhouseLight3D.intensity = 2.4;
+                    dirLight3D.intensity = 0.22;
+                    greenhouseLight3D.intensity = 2.6;
                     if (sunMesh3D) sunMesh3D.visible = false;
+                    if (sunHaloMesh3D) sunHaloMesh3D.visible = false;
+                    nightLampLights3D.forEach(l => { l.intensity = 1.45; });
+                    nightLampBulbs3D.forEach(m => m.color.setHex(0xfde047));
                     if (btn) btn.textContent = '🌙 แสงบรรยากาศ: กลางคืน + ไฟปลูกพืช LED';
                 } else {
                     threeScene.background = new THREE.Color(0xdbeafe);
                     threeScene.fog = new THREE.FogExp2(0xe0f2fe, 0.005);
-                    ambientLight3D.intensity = 1.25;
+                    ambientLight3D.intensity = 1.2;
                     if (hemiLight3D) hemiLight3D.intensity = 1.05;
-                    dirLight3D.intensity = 1.65;
+                    dirLight3D.intensity = 1.55;
                     greenhouseLight3D.intensity = 0.0;
                     if (sunMesh3D) sunMesh3D.visible = true;
+                    if (sunHaloMesh3D) sunHaloMesh3D.visible = true;
+                    nightLampLights3D.forEach(l => { l.intensity = 0.0; });
+                    nightLampBulbs3D.forEach(m => m.color.setHex(0xe2e8f0));
                     if (btn) btn.textContent = '☀️ แสงบรรยากาศ: กลางวัน';
                 }
             }
-            showToast(isNightMode3D ? 'สลับเป็นโหมดกลางคืน + เปิดไฟโรงเรือน LED 3 มิติ' : 'สลับเป็นโหมดแสงอาทิตย์ตอนเช้าสว่างสดใส');
+            showToast(isNightMode3D ? 'สลับเป็นโหมดกลางคืน + เปิดไฟโรงเรือน LED และไฟทางเดิน 3 มิติ' : 'สลับเป็นโหมดแสงอาทิตย์ตอนเช้าสว่างสดใส');
         }
 
         function toggle3DAutoRotate() {
@@ -942,15 +1231,15 @@
         function focus3DCamera(zoneIdx) {
             currentFocusedZone = zoneIdx || 0;
             const coords = [
-                { x: 0, z: 0, r: 25 },
-                { x: -6.2, z: -4.8, r: 12.2 },
-                { x: 6.2, z: -4.8, r: 12.2 },
-                { x: -6.2, z: 4.5, r: 12.2 },
-                { x: 6.2, z: 4.5, r: 12.2 }
+                { x: 0, z: 0, r: 26 },
+                { x: -6.2, z: -4.8, r: 11.8 },
+                { x: 6.2, z: -4.8, r: 11.8 },
+                { x: -6.2, z: 4.5, r: 11.8 },
+                { x: 6.2, z: 4.5, r: 11.8 }
             ];
             const c = coords[zoneIdx] || coords[0];
-            camTarget = { x: c.x, y: 1.1, z: c.z };
-            camRadius = c.r;
+            desiredCamTarget = { x: c.x, y: 1.1, z: c.z };
+            targetCamRadius = c.r;
 
             let title = '🌍 ภาพรวมแปลงเพาะปลูกต้นไม้ จ.นครพนม';
             let sub = 'แสดงแปลงเพาะปลูกต้นไม้ทั้งหมด 4 โซน';
