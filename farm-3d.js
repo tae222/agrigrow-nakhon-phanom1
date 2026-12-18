@@ -47,6 +47,9 @@
         let boat3D = null;
         let skyDayTex3D = null;
         let skyNightTex3D = null;
+        let skyGoldenTex3D = null;
+        let moonMesh3D = null;
+        let stars3D = null;
         let shadowsEnabled3D = false;
 
         // Drone / Free Fly Mode State
@@ -595,11 +598,37 @@
         }
 
         function buildScenicEnvironment() {
-            // 1) ท้องฟ้าไล่สี กลางวัน/กลางคืน
+            // 1) ท้องฟ้าไล่สี กลางวัน / เช้า-เย็น (Golden Hour) / กลางคืน
             skyDayTex3D = createSkyTexture3D([[0, '#3b82f6'], [0.45, '#93c5fd'], [0.8, '#e0f2fe'], [1, '#fef3c7']]);
+            skyGoldenTex3D = createSkyTexture3D([[0, '#1e3a8a'], [0.35, '#7e22ce'], [0.68, '#f97316'], [1, '#fde047']]);
             skyNightTex3D = createSkyTexture3D([[0, '#020617'], [0.5, '#0f172a'], [1, '#1e3a5f']]);
             threeScene.background = skyDayTex3D;
             threeScene.fog = new THREE.FogExp2(0xdbeafe, 0.0046);
+
+            // พระจันทร์และหมู่ดาวยามค่ำคืนสำหรับวัฏจักรกลางวัน-กลางคืน
+            moonMesh3D = new THREE.Mesh(
+                new THREE.SphereGeometry(1.55, 14, 14),
+                new THREE.MeshBasicMaterial({ color: 0xf8fafc })
+            );
+            moonMesh3D.position.set(-18, -22, -18);
+            moonMesh3D.visible = false;
+            threeScene.add(moonMesh3D);
+
+            const starCount = 220;
+            const starPos = new Float32Array(starCount * 3);
+            for (let i = 0; i < starCount; i++) {
+                const th = Math.random() * Math.PI * 2;
+                const ph = Math.random() * Math.PI * 0.44;
+                const r = 68;
+                starPos[i * 3] = r * Math.sin(ph) * Math.cos(th);
+                starPos[i * 3 + 1] = r * Math.cos(ph) + 2;
+                starPos[i * 3 + 2] = r * Math.sin(ph) * Math.sin(th);
+            }
+            const starGeo = new THREE.BufferGeometry();
+            starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+            stars3D = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.45, transparent: true, opacity: 0.9 }));
+            stars3D.visible = false;
+            threeScene.add(stars3D);
 
             // 2) เงาจริงจากแสงอาทิตย์ (เปิดเฉพาะจอคอมเพื่อไม่ให้มือถือสะดุด)
             shadowsEnabled3D = window.innerWidth >= 900;
@@ -826,6 +855,94 @@
                 threeScene.fog.color.setHex(isNight ? 0x0b1226 : 0xdbeafe);
             }
             if (fireflies3D) fireflies3D.visible = isNight;
+            if (stars3D) stars3D.visible = isNight;
+            if (moonMesh3D) moonMesh3D.visible = isNight;
+        }
+
+        // อัปเดตตำแหน่งพระอาทิตย์ พระจันทร์ ดวงดาว สีท้องฟ้า และเงาตามเวลาจริงใน 1 วันโลกจริง
+        function updateDiurnalSunAndSky3D(phaseRad) {
+            if (!threeScene || !dirLight3D || !ambientLight3D) return null;
+            const sunX = Math.cos(phaseRad) * 34;
+            const sunY = Math.sin(phaseRad) * 26;
+            const sunZ = -18 + Math.cos(phaseRad) * 5;
+            const elev = Math.sin(phaseRad); // +1 = เที่ยงวัน, 0 = ขอบฟ้า, -1 = เที่ยงคืน
+
+            if (sunMesh3D) {
+                sunMesh3D.position.set(sunX, sunY, sunZ);
+                sunMesh3D.visible = sunY > -1.8;
+            }
+            if (sunHaloMesh3D) {
+                sunHaloMesh3D.position.set(sunX, sunY, sunZ);
+                sunHaloMesh3D.visible = sunY > -1.8;
+            }
+
+            if (moonMesh3D) {
+                const moonPhase = phaseRad + Math.PI;
+                const mX = Math.cos(moonPhase) * 34;
+                const mY = Math.sin(moonPhase) * 26;
+                const mZ = -18 + Math.cos(moonPhase) * 5;
+                moonMesh3D.position.set(mX, mY, mZ);
+                moonMesh3D.visible = mY > -1.5;
+            }
+
+            let timeLabel = '☀️ กลางวัน';
+            if (elev > 0.28) {
+                // กลางวันสดใส (แสงนุ่มนวลสมจริง + เงาขยับตามดวงอาทิตย์)
+                isNightMode3D = false;
+                if (skyDayTex3D) threeScene.background = skyDayTex3D;
+                if (threeScene.fog) threeScene.fog.color.setHex(0xdbeafe);
+                dirLight3D.position.set(sunX, Math.max(6, sunY), sunZ + 28);
+                dirLight3D.color.setHex(0xfff7ed);
+                dirLight3D.intensity = 0.8 + 0.3 * elev;
+                ambientLight3D.intensity = 0.48 + 0.08 * elev;
+                if (hemiLight3D) hemiLight3D.intensity = 0.52 + 0.08 * elev;
+                if (greenhouseLight3D) greenhouseLight3D.intensity = 0.0;
+                if (fireflies3D) fireflies3D.visible = false;
+                if (stars3D) stars3D.visible = false;
+                nightLampLights3D.forEach(l => { l.intensity = 0.0; });
+                nightLampBulbs3D.forEach(m => m.color.setHex(0xe2e8f0));
+                timeLabel = elev > 0.82 ? '☀️ เที่ยงวัน' : (Math.cos(phaseRad) > 0 ? '🌤️ สาย' : '🌤️ บ่าย');
+            } else if (elev >= -0.12) {
+                // รุ่งเช้า / ยามเย็นพลบค่ำ (Golden Hour)
+                isNightMode3D = false;
+                if (skyGoldenTex3D) threeScene.background = skyGoldenTex3D;
+                if (threeScene.fog) threeScene.fog.color.setHex(0xfdba74);
+                dirLight3D.position.set(sunX, Math.max(4, sunY + 3), sunZ + 26);
+                dirLight3D.color.setHex(0xfb923c);
+                dirLight3D.intensity = 0.65;
+                ambientLight3D.intensity = 0.38;
+                if (hemiLight3D) hemiLight3D.intensity = 0.36;
+                const duskGlow = elev < 0.08 ? 0.8 : 0.0;
+                if (greenhouseLight3D) greenhouseLight3D.intensity = duskGlow;
+                if (fireflies3D) fireflies3D.visible = elev < 0.05;
+                if (stars3D) stars3D.visible = elev < 0.0;
+                nightLampLights3D.forEach(l => { l.intensity = duskGlow; });
+                nightLampBulbs3D.forEach(m => m.color.setHex(duskGlow > 0 ? 0xfde047 : 0xe2e8f0));
+                timeLabel = Math.cos(phaseRad) > 0 ? '🌅 เช้าตรู่' : '🌇 เย็นพลบค่ำ';
+            } else {
+                // กลางคืน (แสงจันทร์ + ดวงดาว + หิ่งห้อย + เสาไฟทางเดิน + LED โรงเรือน)
+                isNightMode3D = true;
+                if (skyNightTex3D) threeScene.background = skyNightTex3D;
+                if (threeScene.fog) threeScene.fog.color.setHex(0x0b1226);
+                if (moonMesh3D) {
+                    dirLight3D.position.set(moonMesh3D.position.x, Math.max(6, moonMesh3D.position.y), moonMesh3D.position.z + 26);
+                }
+                dirLight3D.color.setHex(0x93c5fd);
+                dirLight3D.intensity = 0.28;
+                ambientLight3D.intensity = 0.24;
+                if (hemiLight3D) hemiLight3D.intensity = 0.16;
+                if (greenhouseLight3D) greenhouseLight3D.intensity = 2.6;
+                if (fireflies3D) fireflies3D.visible = true;
+                if (stars3D) stars3D.visible = true;
+                nightLampLights3D.forEach(l => { l.intensity = 1.45; });
+                nightLampBulbs3D.forEach(m => m.color.setHex(0xfde047));
+                timeLabel = '🌙 กลางคืน';
+            }
+            const lightBtn = document.getElementById('btn3DLightMode');
+            if (lightBtn) {
+                lightBtn.textContent = isNightMode3D ? '🌙 แสงบรรยากาศ: กลางคืน + ไฟปลูกพืช LED' : '☀️ แสงบรรยากาศ: กลางวัน';
+            }
+            return timeLabel;
         }
 
         function stop3DLoop() {
@@ -1450,11 +1567,13 @@
             }
 
             growthTimeLapseTimer = setInterval(() => {
-                curAge += 2;
-                if (curAge > 180) {
+                curAge += 1.5;
+                if (curAge >= 180) {
                     curAge = 180;
                     slider.value = curAge;
-                    update3DGrowthStage(curAge);
+                    update3DGrowthStage(curAge, true);
+                    // จบที่แสงยามสายสดใสเพื่อให้เห็นต้นไม้โตเต็มที่ชัดเจน
+                    updateDiurnalSunAndSky3D(1.1);
                     clearInterval(growthTimeLapseTimer);
                     growthTimeLapseTimer = null;
                     if (btn) {
@@ -1463,17 +1582,25 @@
                     }
                     return;
                 }
-                slider.value = curAge;
-                update3DGrowthStage(curAge);
-            }, 70);
+                slider.value = Math.round(curAge);
+                update3DGrowthStage(curAge, true);
+            }, 55);
         }
 
-        // ฟังก์ชันจำลองการเติบโตตามสรีรวิทยาของกล้าไม้จริง (Realistic Biological Morphogenesis 15 - 180 วัน)
-        function update3DGrowthStage(ageVal) {
+        // ฟังก์ชันจำลองการเติบโตตามสรีรวิทยาของกล้าไม้จริง (Realistic Biological Morphogenesis 15 - 180 วัน + วัฏจักรพระอาทิตย์)
+        function update3DGrowthStage(ageVal, syncSunCycle) {
             const age = Number(ageVal || 90);
             const t = Math.max(0, Math.min(1, (age - 15) / 165));
             // Sigmoid biological growth curve (โตช้าช่วงตั้งตัว -> พุ่งเร็วช่วงยืดลำต้น -> ชะลอเพื่อสร้างเนื้อไม้ช่วงปลาย)
             const sigmoid = 1 / (1 + Math.exp(-7.5 * (t - 0.42)));
+
+            let diurnalBadge = '';
+            if (syncSunCycle) {
+                // แบ่งวัฏจักรกลางวัน-กลางคืนตลอดช่วงเติบโต 15-180 วัน (รอบละ 28 วัน เพื่อให้เห็นพระอาทิตย์ขึ้น-ลงเหมือนโลกจริง)
+                const phaseRad = 0.22 + ((age - 15) / 28) * Math.PI * 2;
+                const lblTime = updateDiurnalSunAndSky3D(phaseRad);
+                if (lblTime) diurnalBadge = ` • ${lblTime}`;
+            }
 
             plantMeshes3D.forEach(item => {
                 // 1. ลำต้นไม้: ยืดความสูงและขยายขนาดโคนต้นแยกจากถุงชำ (ถุงชำไม่ขยายตาม)
@@ -1538,7 +1665,7 @@
             else if (age >= 45) stageName = 'ระยะที่ 2: ยืดลำต้นและคลี่ใบจริงชุดแรก';
 
             const lbl = document.getElementById('sim3DAgeLabel');
-            if (lbl) lbl.textContent = `อายุกล้าไม้ ${age} วัน (${stageName})`;
+            if (lbl) lbl.textContent = `อายุกล้าไม้ ${Math.round(age)} วัน (${stageName})${diurnalBadge}`;
 
             let heightCm = 7.5 + 42.0 * sigmoid;
             let leavesCount = Math.max(2, Math.round(2 + 18 * sigmoid));
@@ -1583,11 +1710,14 @@
                     threeScene.fog = new THREE.FogExp2(0x020617, 0.015);
                     ambientLight3D.intensity = 0.25;
                     if (hemiLight3D) hemiLight3D.intensity = 0.15;
-                    dirLight3D.intensity = 0.22;
+                    dirLight3D.position.set(-18, 22, -12);
+                    dirLight3D.color.setHex(0x93c5fd);
+                    dirLight3D.intensity = 0.28;
                     greenhouseLight3D.intensity = 2.6;
                     if (sunMesh3D) sunMesh3D.visible = false;
                     applyScenicNightState(true);
                     if (sunHaloMesh3D) sunHaloMesh3D.visible = false;
+                    if (moonMesh3D) moonMesh3D.position.set(-18, 22, -18);
                     nightLampLights3D.forEach(l => { l.intensity = 1.45; });
                     nightLampBulbs3D.forEach(m => m.color.setHex(0xfde047));
                     if (btn) btn.textContent = '🌙 แสงบรรยากาศ: กลางคืน + ไฟปลูกพืช LED';
@@ -1596,11 +1726,13 @@
                     threeScene.fog = new THREE.FogExp2(0xdbeafe, 0.0046);
                     ambientLight3D.intensity = 0.52;
                     if (hemiLight3D) hemiLight3D.intensity = 0.58;
+                    dirLight3D.position.set(18, 28, 16);
+                    dirLight3D.color.setHex(0xfff7ed);
                     dirLight3D.intensity = 1.05;
                     greenhouseLight3D.intensity = 0.0;
-                    if (sunMesh3D) sunMesh3D.visible = true;
+                    if (sunMesh3D) { sunMesh3D.position.set(18, 22, -18); sunMesh3D.visible = true; }
                     applyScenicNightState(false);
-                    if (sunHaloMesh3D) sunHaloMesh3D.visible = true;
+                    if (sunHaloMesh3D) { sunHaloMesh3D.position.set(18, 22, -18); sunHaloMesh3D.visible = true; }
                     nightLampLights3D.forEach(l => { l.intensity = 0.0; });
                     nightLampBulbs3D.forEach(m => m.color.setHex(0xe2e8f0));
                     if (btn) btn.textContent = '☀️ แสงบรรยากาศ: กลางวัน';
