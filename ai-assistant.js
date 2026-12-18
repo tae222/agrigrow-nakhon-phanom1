@@ -1971,13 +1971,18 @@
             }
 
             // คำสั่งจัดการฟาร์ม/ต้นไม้/โรคพืชแบบ 0 วินาที (ไม่ต้องรอ Cloud)
+            const isCareOrAdviceQuestion =
+                qLower.includes('วิธี') || qLower.includes('ดูแล') || qLower.includes('แนะนำ') ||
+                qLower.includes('โตไว') || qLower.includes('ทำยังไง') || qLower.includes('อย่างไร');
+
             const isInstantFarmCommand =
                 qLower.includes('ลบต้น') || qLower.includes('ลบแปลง') || qLower.includes('ลบกราฟ') ||
                 qLower.includes('กู้คืน') || qLower.includes('เพิ่มต้น') || qLower.includes('ปลูกต้น') ||
                 qLower.includes('เปิดน้ำ') || qLower.includes('รดน้ำ') ||
                 qLower.includes('เปลี่ยนธีม') || qLower.includes('เปลี่ยนสี') ||
                 qLower.includes('ใบเหลือง') || qLower.includes('ใบไหม้') || qLower.includes('รากเน่า') ||
-                qLower.includes('วินิจฉัยโรค') || Boolean(findTargetPlotFromQuestion(qLower));
+                qLower.includes('วินิจฉัยโรค') ||
+                (!isCareOrAdviceQuestion && Boolean(findTargetPlotFromQuestion(qLower)));
 
             if (isInstantFarmCommand) {
                 const instantFarmHtml = buildLocalSmartFarmAiResponse(question);
