@@ -43,6 +43,11 @@
         let isDragging3D = false;
         let prevMouse3D = { x: 0, y: 0 };
         let clock3D = 0;
+        let fireflies3D = null;
+        let boat3D = null;
+        let skyDayTex3D = null;
+        let skyNightTex3D = null;
+        let shadowsEnabled3D = false;
 
         function initOrResize3DFarm() {
             const container = document.getElementById('threeCanvasContainer');
@@ -391,6 +396,13 @@
                 waterParticles3D = new THREE.Points(pGeo, pMat);
                 threeScene.add(waterParticles3D);
 
+                // ฉากสวยงามเพิ่มเติม: ท้องฟ้าไล่สี ภูเขา หญ้า ดอกไม้ โรงนา เรือหางยาว เงาแสงอาทิตย์
+                try {
+                    buildScenicEnvironment();
+                } catch (scenicErr) {
+                    console.error('Scenic environment failed, using basic scene:', scenicErr);
+                }
+
                 // Pointer & Touch Orbit Controls
                 const domEl = threeRenderer.domElement;
                 domEl.addEventListener('mousedown', e => {
@@ -455,6 +467,275 @@
             }
         }
 
+        // ===== ฉากแวดล้อมสวยงาม (Scenic Environment) =====
+        function createSkyTexture3D(stops) {
+            const c = document.createElement('canvas');
+            c.width = 2;
+            c.height = 256;
+            const g = c.getContext('2d');
+            const gr = g.createLinearGradient(0, 0, 0, 256);
+            stops.forEach(s => gr.addColorStop(s[0], s[1]));
+            g.fillStyle = gr;
+            g.fillRect(0, 0, 2, 256);
+            return new THREE.CanvasTexture(c);
+        }
+
+        function markShadowCaster(group) {
+            if (!shadowsEnabled3D || !group) return;
+            group.traverse(o => {
+                if (o.isMesh) {
+                    o.castShadow = true;
+                    o.receiveShadow = true;
+                }
+            });
+        }
+
+        function isFreeGrassSpot3D(x, z) {
+            const beds = [[-6.2, -4.8], [6.2, -4.8], [-6.2, 4.5], [6.2, 4.5]];
+            for (let i = 0; i < beds.length; i++) {
+                if (Math.abs(x - beds[i][0]) < 5.3 && Math.abs(z - beds[i][1]) < 4.1) return false;
+            }
+            if (Math.abs(x) < 1.3) return false;
+            if (Math.abs(z + 0.15) < 1.3) return false;
+            if (z > 10.0) return false;
+            if (x < -11.2 && z < -7.2) return false;
+            return true;
+        }
+
+        function buildScenicEnvironment() {
+            // 1) ท้องฟ้าไล่สี กลางวัน/กลางคืน
+            skyDayTex3D = createSkyTexture3D([[0, '#3b82f6'], [0.45, '#93c5fd'], [0.8, '#e0f2fe'], [1, '#fef3c7']]);
+            skyNightTex3D = createSkyTexture3D([[0, '#020617'], [0.5, '#0f172a'], [1, '#1e3a5f']]);
+            threeScene.background = skyDayTex3D;
+            threeScene.fog = new THREE.FogExp2(0xdbeafe, 0.0046);
+
+            // 2) เงาจริงจากแสงอาทิตย์ (เปิดเฉพาะจอคอมเพื่อไม่ให้มือถือสะดุด)
+            shadowsEnabled3D = window.innerWidth >= 900;
+            if (shadowsEnabled3D) {
+                threeRenderer.shadowMap.enabled = true;
+                threeRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
+                dirLight3D.castShadow = true;
+                dirLight3D.shadow.mapSize.set(2048, 2048);
+                const sc = dirLight3D.shadow.camera;
+                sc.left = -19; sc.right = 19; sc.top = 19; sc.bottom = -19;
+                sc.near = 2; sc.far = 80;
+                sc.updateProjectionMatrix();
+                dirLight3D.shadow.bias = -0.0006;
+            }
+
+            // 3) พื้นที่รอบเกาะฟาร์ม: ทุ่งหญ้ากว้าง + แม่น้ำโขงกว้างด้านหน้า
+            const meadow = new THREE.Mesh(new THREE.PlaneGeometry(320, 320), new THREE.MeshLambertMaterial({ color: 0x84cc16 }));
+            meadow.rotation.x = -Math.PI / 2;
+            meadow.position.y = -1.4;
+            threeScene.add(meadow);
+
+            const bigRiver = new THREE.Mesh(
+                new THREE.PlaneGeometry(320, 30),
+                new THREE.MeshPhongMaterial({ color: 0x0ea5e9, shininess: 120, specular: 0xe0f2fe })
+            );
+            bigRiver.rotation.x = -Math.PI / 2;
+            bigRiver.position.set(0, -1.28, 27);
+            threeScene.add(bigRiver);
+
+            // 4) ภูเขา/เนินเขาไกลๆ ล้อมรอบ (ฝั่งลาวตรงข้ามแม่น้ำโขง)
+            const hillGeo = new THREE.SphereGeometry(1, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+            const hillColors = [0x4d7c0f, 0x3f8f5a, 0x65a30d, 0x2f855a, 0x5b8f4a];
+            for (let i = 0; i < 22; i++) {
+                const ang = (i / 22) * Math.PI * 2 + Math.sin(i * 1.7) * 0.08;
+                const rad = 78 + (i % 3) * 9 + Math.cos(i * 2.3) * 4;
+                const hill = new THREE.Mesh(hillGeo, new THREE.MeshLambertMaterial({ color: hillColors[i % hillColors.length] }));
+                const sx = 15 + (i % 4) * 4;
+                hill.scale.set(sx, 7 + (i % 5) * 2.4, sx * 0.8);
+                hill.position.set(Math.cos(ang) * rad, -1.4, Math.sin(ang) * rad);
+                hill.rotation.y = ang;
+                threeScene.add(hill);
+            }
+
+            // 5) หญ้ากระจุก + ดอกไม้ป่า (Instanced เพื่อให้ลื่นไหล)
+            const dummy = new THREE.Object3D();
+            const tuftCount = 1100;
+            const tuftMesh = new THREE.InstancedMesh(
+                new THREE.ConeGeometry(0.07, 0.46, 4).translate(0, 0.23, 0),
+                new THREE.MeshLambertMaterial({ color: 0xffffff }),
+                tuftCount
+            );
+            const col = new THREE.Color();
+            let placed = 0;
+            let guard = 0;
+            while (placed < tuftCount && guard < 12000) {
+                guard++;
+                const x = (Math.random() - 0.5) * 27.6;
+                const z = (Math.random() - 0.5) * 21.4;
+                if (!isFreeGrassSpot3D(x, z)) continue;
+                dummy.position.set(x, 0.0, z);
+                dummy.rotation.set((Math.random() - 0.5) * 0.35, Math.random() * Math.PI, (Math.random() - 0.5) * 0.35);
+                const s = 0.6 + Math.random() * 1.1;
+                dummy.scale.set(s, s * (0.8 + Math.random() * 0.8), s);
+                dummy.updateMatrix();
+                tuftMesh.setMatrixAt(placed, dummy.matrix);
+                col.setHSL(0.25 + Math.random() * 0.07, 0.6, 0.30 + Math.random() * 0.2);
+                tuftMesh.setColorAt(placed, col);
+                placed++;
+            }
+            tuftMesh.count = placed;
+            tuftMesh.instanceMatrix.needsUpdate = true;
+            if (tuftMesh.instanceColor) tuftMesh.instanceColor.needsUpdate = true;
+            threeScene.add(tuftMesh);
+
+            const flowerCount = 170;
+            const flowerMesh = new THREE.InstancedMesh(
+                new THREE.SphereGeometry(0.1, 6, 5),
+                new THREE.MeshLambertMaterial({ color: 0xffffff }),
+                flowerCount
+            );
+            const flowerPalette = [0xf472b6, 0xfacc15, 0xffffff, 0xc084fc, 0xfb923c, 0xf87171];
+            let fp = 0;
+            guard = 0;
+            while (fp < flowerCount && guard < 8000) {
+                guard++;
+                const x = (Math.random() - 0.5) * 27.6;
+                const z = (Math.random() - 0.5) * 21.4;
+                if (!isFreeGrassSpot3D(x, z)) continue;
+                dummy.position.set(x, 0.2 + Math.random() * 0.1, z);
+                dummy.rotation.set(0, 0, 0);
+                const s = 0.8 + Math.random() * 0.7;
+                dummy.scale.set(s, s * 0.8, s);
+                dummy.updateMatrix();
+                flowerMesh.setMatrixAt(fp, dummy.matrix);
+                col.setHex(flowerPalette[Math.floor(Math.random() * flowerPalette.length)]);
+                flowerMesh.setColorAt(fp, col);
+                fp++;
+            }
+            flowerMesh.count = fp;
+            flowerMesh.instanceMatrix.needsUpdate = true;
+            if (flowerMesh.instanceColor) flowerMesh.instanceColor.needsUpdate = true;
+            threeScene.add(flowerMesh);
+
+            // 6) ต้นไม้ให้ร่มเงาริมเกาะ + พุ่มไม้ประดับ
+            const trunkMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+            const crownMats = [new THREE.MeshLambertMaterial({ color: 0x15803d }), new THREE.MeshLambertMaterial({ color: 0x16a34a })];
+            [[13.1, 0.4], [-13.1, 0.4]].forEach((p, idx) => {
+                const tree = new THREE.Group();
+                const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 2.6, 8), trunkMat);
+                trunk.position.y = 1.3;
+                tree.add(trunk);
+                [[0, 3.2, 0, 1.45], [0.7, 2.8, 0.4, 1.0], [-0.7, 2.9, -0.35, 1.05]].forEach(c => {
+                    const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(c[3], 1), crownMats[idx % 2]);
+                    crown.position.set(c[0], c[1], c[2]);
+                    tree.add(crown);
+                });
+                tree.position.set(p[0], 0, p[1]);
+                markShadowCaster(tree);
+                threeScene.add(tree);
+            });
+            const bushMat = new THREE.MeshLambertMaterial({ color: 0x22c55e });
+            [[13.3, 9.5], [-13.3, 9.5], [13.2, -9.7], [11.8, 9.9], [-11.8, 9.9]].forEach(p => {
+                const bush = new THREE.Mesh(new THREE.SphereGeometry(0.62, 10, 8), bushMat);
+                bush.scale.set(1.2, 0.85, 1.1);
+                bush.position.set(p[0], 0.42, p[1]);
+                markShadowCaster(bush);
+                threeScene.add(bush);
+            });
+
+            // 7) โรงเก็บอุปกรณ์การเกษตร (โรงนาสีแดง) + กองฟาง
+            const shed = new THREE.Group();
+            shed.position.set(-12.4, 0, -9.35);
+            const shedBody = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.3, 1.5), new THREE.MeshLambertMaterial({ color: 0xb91c1c }));
+            shedBody.position.y = 0.65;
+            shed.add(shedBody);
+            const roofMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+            const roofA = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.08, 1.05), roofMat);
+            roofA.position.set(0, 1.55, 0.4);
+            roofA.rotation.x = 0.62;
+            const roofB = roofA.clone();
+            roofB.position.z = -0.4;
+            roofB.rotation.x = -0.62;
+            shed.add(roofA, roofB);
+            const door = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.95, 0.06), new THREE.MeshLambertMaterial({ color: 0x422006 }));
+            door.position.set(0, 0.48, 0.77);
+            shed.add(door);
+            markShadowCaster(shed);
+            threeScene.add(shed);
+
+            const hayMat = new THREE.MeshLambertMaterial({ color: 0xeab308 });
+            [[-12.3, -7.7], [-12.8, -6.9], [-12.2, -6.2]].forEach((p, i) => {
+                const hay = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.72, 12), hayMat);
+                hay.rotation.z = Math.PI / 2;
+                hay.rotation.y = i * 0.5;
+                hay.position.set(p[0], 0.42, p[1]);
+                markShadowCaster(hay);
+                threeScene.add(hay);
+            });
+
+            // 8) เรือหางยาวล่องแม่น้ำโขง
+            boat3D = new THREE.Group();
+            const hull = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.3, 0.72), new THREE.MeshLambertMaterial({ color: 0xdc2626 }));
+            hull.position.y = 0.15;
+            boat3D.add(hull);
+            const bow = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.9, 4), new THREE.MeshLambertMaterial({ color: 0xdc2626 }));
+            bow.rotation.z = -Math.PI / 2;
+            bow.rotation.x = Math.PI / 4;
+            bow.position.set(1.7, 0.18, 0);
+            boat3D.add(bow);
+            const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.52, 0.07, 0.74), new THREE.MeshLambertMaterial({ color: 0xfacc15 }));
+            stripe.position.y = 0.3;
+            boat3D.add(stripe);
+            const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.07, 0.8), new THREE.MeshLambertMaterial({ color: 0x0ea5e9 }));
+            canopy.position.set(-0.1, 0.95, 0);
+            boat3D.add(canopy);
+            [[-0.75, 0.3], [0.55, 0.3], [-0.75, -0.3], [0.55, -0.3]].forEach(p => {
+                const post = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.66, 5), new THREE.MeshLambertMaterial({ color: 0xf8fafc }));
+                post.position.set(p[0], 0.62, p[1]);
+                boat3D.add(post);
+            });
+            const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.9, 6), new THREE.MeshLambertMaterial({ color: 0x334155 }));
+            tail.rotation.z = Math.PI / 2 + 0.22;
+            tail.position.set(-2.1, 0.25, 0);
+            boat3D.add(tail);
+            const prop = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.34, 0.07), new THREE.MeshLambertMaterial({ color: 0x94a3b8 }));
+            prop.position.set(-3.0, 0.05, 0);
+            boat3D.add(prop);
+            boat3D.position.set(-10, 0.12, 12.9);
+            markShadowCaster(boat3D);
+            threeScene.add(boat3D);
+
+            // 9) หิ่งห้อยยามค่ำคืน
+            const ffCount = 70;
+            const ffPos = new Float32Array(ffCount * 3);
+            for (let i = 0; i < ffCount; i++) {
+                ffPos[i * 3] = (Math.random() - 0.5) * 26;
+                ffPos[i * 3 + 1] = 0.6 + Math.random() * 2.4;
+                ffPos[i * 3 + 2] = (Math.random() - 0.5) * 20;
+            }
+            const ffGeo = new THREE.BufferGeometry();
+            ffGeo.setAttribute('position', new THREE.BufferAttribute(ffPos, 3));
+            fireflies3D = new THREE.Points(ffGeo, new THREE.PointsMaterial({ color: 0xfef08a, size: 0.2, transparent: true, opacity: 0.95 }));
+            fireflies3D.visible = false;
+            fireflies3D.userData.base = ffPos.slice();
+            threeScene.add(fireflies3D);
+
+            // 10) เปิดรับเงาให้พื้นผิวหลักทั้งหมด
+            if (shadowsEnabled3D) {
+                threeScene.traverse(o => {
+                    if (o.isMesh && o.material && (o.material.isMeshLambertMaterial || o.material.isMeshPhongMaterial)) {
+                        o.receiveShadow = true;
+                    }
+                });
+                plantMeshes3D.forEach(t => markShadowCaster(t.rootGroup));
+            }
+        }
+
+        function applyScenicNightState(isNight) {
+            if (!threeScene) return;
+            if (skyDayTex3D && skyNightTex3D) {
+                threeScene.background = isNight ? skyNightTex3D : skyDayTex3D;
+            }
+            if (threeScene.fog) {
+                threeScene.fog.color.setHex(isNight ? 0x0b1226 : 0xdbeafe);
+            }
+            if (fireflies3D) fireflies3D.visible = isNight;
+        }
+
         function stop3DLoop() {
             if (threeAnimId) {
                 cancelAnimationFrame(threeAnimId);
@@ -502,6 +783,28 @@
                         c.group.position.x += c.speed;
                         if (c.group.position.x > 20) c.group.position.x = -20;
                     });
+                }
+
+                // เรือหางยาวล่องผ่านแม่น้ำโขง + หิ่งห้อยลอยเรืองแสงตอนกลางคืน
+                if (boat3D) {
+                    boat3D.position.x += 0.018;
+                    if (boat3D.position.x > 14) boat3D.position.x = -14;
+                    boat3D.position.y = 0.12 + Math.sin(clock3D * 2.1) * 0.035;
+                    boat3D.rotation.z = Math.sin(clock3D * 1.7) * 0.025;
+                }
+                if (fireflies3D && fireflies3D.visible) {
+                    const fp = fireflies3D.geometry.attributes.position;
+                    const base = fireflies3D.userData.base;
+                    for (let i = 0; i < fp.count; i++) {
+                        fp.setXYZ(
+                            i,
+                            base[i * 3] + Math.sin(clock3D * 0.8 + i) * 0.6,
+                            base[i * 3 + 1] + Math.sin(clock3D * 1.3 + i * 1.7) * 0.4,
+                            base[i * 3 + 2] + Math.cos(clock3D * 0.7 + i * 0.9) * 0.6
+                        );
+                    }
+                    fp.needsUpdate = true;
+                    fireflies3D.material.opacity = 0.55 + 0.4 * Math.sin(clock3D * 3.0);
                 }
 
                 // Gentle Mekong River Wave Bobbing
@@ -958,6 +1261,7 @@
                 }
             }
 
+            markShadowCaster(rootGroup);
             return {
                 rootGroup,
                 plotId,
@@ -1158,6 +1462,7 @@
                     dirLight3D.intensity = 0.22;
                     greenhouseLight3D.intensity = 2.6;
                     if (sunMesh3D) sunMesh3D.visible = false;
+                    applyScenicNightState(true);
                     if (sunHaloMesh3D) sunHaloMesh3D.visible = false;
                     nightLampLights3D.forEach(l => { l.intensity = 1.45; });
                     nightLampBulbs3D.forEach(m => m.color.setHex(0xfde047));
@@ -1170,6 +1475,7 @@
                     dirLight3D.intensity = 1.55;
                     greenhouseLight3D.intensity = 0.0;
                     if (sunMesh3D) sunMesh3D.visible = true;
+                    applyScenicNightState(false);
                     if (sunHaloMesh3D) sunHaloMesh3D.visible = true;
                     nightLampLights3D.forEach(l => { l.intensity = 0.0; });
                     nightLampBulbs3D.forEach(m => m.color.setHex(0xe2e8f0));
