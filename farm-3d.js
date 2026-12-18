@@ -16,6 +16,7 @@
         let waterParticles3D = null;
         let waterParticleVelocities = [];
         let sprinklerHeads3D = [];
+        let soilBedMeshes3D = [];
         let cloudGroups3D = [];
         let windTurbineRotor3D = null;
         let riverMesh3D = null;
@@ -279,19 +280,23 @@
                 ];
 
                 sprinklerHeads3D = [];
+                soilBedMeshes3D = [];
                 const timberMat = new THREE.MeshLambertMaterial({ color: 0x92400e });
                 const pipeMat = new THREE.MeshLambertMaterial({ color: 0x0284c7 });
                 const sensorPoleMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
                 const sensorLedMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
 
                 plotConfigs.forEach(cfg => {
-                    // Raised Soil Bed
+                    // Raised Soil Bed (shifts color between moist and dry when sprinklers toggle)
+                    const wetCol = new THREE.Color(cfg.soilColor);
+                    const dryCol = wetCol.clone().lerp(new THREE.Color(0xd6b08c), 0.45);
                     const bed = new THREE.Mesh(
                         new THREE.BoxGeometry(9.6, 0.45, 7.2),
-                        new THREE.MeshLambertMaterial({ color: cfg.soilColor })
+                        new THREE.MeshLambertMaterial({ color: sprinklerOn3D ? wetCol : dryCol })
                     );
                     bed.position.set(cfg.x, 0.22, cfg.z);
                     threeScene.add(bed);
+                    soilBedMeshes3D.push({ id: cfg.id, mesh: bed, wetColor: wetCol, dryColor: dryCol });
 
                     // Timber Frame Borders around each plot
                     const borderFBGeo = new THREE.BoxGeometry(9.85, 0.52, 0.18);
@@ -1687,6 +1692,50 @@
             const lEl = document.getElementById('inspector3DLeaves');
             if (hEl) hEl.textContent = `${heightCm.toFixed(1)} ซม.`;
             if (lEl) lEl.textContent = `${leavesCount} ใบ/ต้น`;
+            sync3DSprinklerMoistureUI(currentFocusedZone);
+        }
+
+        function sync3DSprinklerMoistureUI(zoneIdx) {
+            const zone = typeof zoneIdx === 'number' ? zoneIdx : currentFocusedZone;
+
+            // Update 3D soil bed appearance (moist dark brown vs drier lighter brown)
+            soilBedMeshes3D.forEach(item => {
+                if (!item || !item.mesh || !item.mesh.material) return;
+                const plotWaterOn = (typeof iotState !== 'undefined' && iotState[item.id])
+                    ? iotState[item.id].water !== false
+                    : sprinklerOn3D;
+                const isWet = sprinklerOn3D && plotWaterOn;
+                item.mesh.material.color.copy(isWet ? item.wetColor : item.dryColor);
+            });
+
+            // Compute soil moisture for focused plot or farm overview
+            let baseMoist = 72;
+            if (typeof logs !== 'undefined' && Array.isArray(logs) && logs.length > 0) {
+                if (zone >= 1 && zone <= 4 && typeof plots !== 'undefined' && plots[zone - 1]) {
+                    const pid = plots[zone - 1].id;
+                    const pLogs = logs.filter(r => r.plotId === pid).sort((a, b) => b.ageDays - a.ageDays);
+                    if (pLogs.length > 0 && Number.isFinite(Number(pLogs[0].moisture))) {
+                        baseMoist = Number(pLogs[0].moisture);
+                    }
+                } else {
+                    const allM = logs.map(r => Number(r.moisture)).filter(n => Number.isFinite(n));
+                    if (allM.length > 0) {
+                        baseMoist = allM.reduce((a, b) => a + b, 0) / allM.length;
+                    }
+                }
+            }
+
+            const effectiveMoist = sprinklerOn3D
+                ? Math.min(92, Math.max(45, Math.round(baseMoist)))
+                : Math.max(38, Math.round(baseMoist - 14));
+
+            const mEl = document.getElementById('inspector3DMoist');
+            if (mEl) {
+                mEl.textContent = sprinklerOn3D
+                    ? `${effectiveMoist}% RH`
+                    : `${effectiveMoist}% RH (ดินแห้ง)`;
+                mEl.className = sprinklerOn3D ? 'text-sky-300 font-extrabold' : 'text-amber-400 font-extrabold';
+            }
         }
 
         function toggle3DSprinklers() {
@@ -1698,7 +1747,18 @@
                     ? 'bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold px-3.5 py-2 rounded-xl transition shadow'
                     : 'bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-bold px-3.5 py-2 rounded-xl transition';
             }
-            showToast(sprinklerOn3D ? 'เปิดเอฟเฟกต์สปริงเกลอร์รดน้ำ 3 มิติแล้ว' : 'ปิดสปริงเกลอร์ 3 มิติแล้ว');
+            if (typeof iotState !== 'undefined' && typeof plots !== 'undefined' && Array.isArray(plots)) {
+                plots.forEach(p => {
+                    if (!iotState[p.id]) iotState[p.id] = { water: sprinklerOn3D, fan: false, light: false, fert: false };
+                    else iotState[p.id].water = sprinklerOn3D;
+                });
+            }
+            sync3DSprinklerMoistureUI(currentFocusedZone);
+            if (typeof renderOverview === 'function') renderOverview();
+            if (typeof renderBlueprint === 'function') renderBlueprint();
+            showToast(sprinklerOn3D
+                ? 'เปิดสปริงเกลอร์ 3 มิติแล้ว — ความชื้นในดินเพิ่มขึ้น'
+                : 'ปิดสปริงเกลอร์ 3 มิติแล้ว — ความชื้นในดินลดลง');
         }
 
         function toggle3DLightMode() {

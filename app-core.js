@@ -323,6 +323,10 @@
             const labels = { water: 'ระบบน้ำหยดอัตโนมัติ', fert: 'ระบบจ่ายปุ๋ยน้ำ', fan: 'พัดลมระบายอากาศ', light: 'โคมไฟเสริมแสงสังเคราะห์' };
             const statusText = iotState[plotId][deviceKey] ? 'เปิดทำงาน (ON)' : 'ปิดการทำงาน (OFF)';
             renderBlueprint();
+            if (deviceKey === 'water') {
+                renderOverview();
+                if (typeof sync3DSprinklerMoistureUI === 'function') sync3DSprinklerMoistureUI();
+            }
             showToast(`อัปเดตสวิตช์ ${labels[deviceKey]}: ${statusText}`);
         }
 
@@ -331,7 +335,13 @@
                 if (!iotState[p.id]) iotState[p.id] = { water: true, fan: false, light: false, fert: true };
                 else iotState[p.id].water = true;
             });
+            if (typeof sprinklerOn3D !== 'undefined' && !sprinklerOn3D && typeof toggle3DSprinklers === 'function') {
+                toggle3DSprinklers();
+                return;
+            }
             renderBlueprint();
+            renderOverview();
+            if (typeof sync3DSprinklerMoistureUI === 'function') sync3DSprinklerMoistureUI();
             showToast('💦 เปิดระบบน้ำหยดอัตโนมัติครบทุกแปลงในฟาร์มเรียบร้อยแล้ว!');
         }
 
@@ -451,7 +461,11 @@
             if (!container) return;
 
             const allHeights = logs.map(r => Number(r.heightCm));
-            const allMoist = logs.map(r => Number(r.moisture));
+            const allMoist = logs.map(r => {
+                const rawM = Number(r.moisture);
+                const isWaterOn = iotState[r.plotId] ? iotState[r.plotId].water !== false : true;
+                return isWaterOn ? rawM : Math.max(38, rawM - 14);
+            });
             const avgH = allHeights.length ? (allHeights.reduce((a, b) => a + b, 0) / allHeights.length) : 0;
             const avgM = allMoist.length ? (allMoist.reduce((a, b) => a + b, 0) / allMoist.length) : 0;
 
