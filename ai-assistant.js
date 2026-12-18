@@ -1750,14 +1750,16 @@
 
         async function callAntigravityCloudLLM(question, systemPrompt) {
             const savedApiKey = localStorage.getItem(STORAGE_KEY_GEMINI_API) || '';
-            const recentTurns = aiChatHistory.slice(-10).map(m => ({
+            const recentTurns = aiChatHistory.slice(-6).map(m => ({
                 role: m.role === 'user' ? 'user' : 'assistant',
-                content: (m.plainText || m.html.replace(/<[^>]+>/g, ' ')).slice(0, 1600)
+                content: (m.plainText || m.html.replace(/<[^>]+>/g, ' ')).slice(0, 900)
             }));
 
-            // 1. หากผู้ใช้ใส่ Gemini API Key ไว้ ให้ยิงตรงไปยัง Google Gemini 2.5 Flash
+            // 1. หากผู้ใช้ใส่ Gemini API Key ไว้ ให้ยิงตรงไปยัง Google Gemini 2.5 Flash (timeout 6 วิ)
             if (savedApiKey) {
                 try {
+                    const ctrlG = new AbortController();
+                    const timerG = setTimeout(() => ctrlG.abort(), 6000);
                     const geminiTurns = recentTurns.map(t => ({
                         role: t.role === 'user' ? 'user' : 'model',
                         parts: [{ text: t.content }]
@@ -1765,30 +1767,31 @@
                     const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(savedApiKey)}`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
+                        signal: ctrlG.signal,
                         body: JSON.stringify({
                             systemInstruction: { parts: [{ text: systemPrompt }] },
                             contents: geminiTurns,
-                            generationConfig: { temperature: 0.4, maxOutputTokens: 2048 }
+                            generationConfig: { temperature: 0.4, maxOutputTokens: 1200 }
                         })
                     });
+                    clearTimeout(timerG);
                     const data = await resp.json();
                     const candidateText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
                     if (candidateText) return candidateText;
                 } catch (err) {}
             }
 
-            // 2. เชื่อมต่ออัตโนมัติแบบ Multi-Model Cascade (openai-large -> openai -> mistral)
-            const modelsToTry = ['openai-large', 'openai', 'mistral'];
-            for (const modelName of modelsToTry) {
+            // 2. ยิงแข่งพร้อมกัน (Parallel Fast Race) ระหว่าง POST openai และ GET fallback ภายใน 5 วินาที
+            const postPromise = (async () => {
+                const ctrl = new AbortController();
+                const timer = setTimeout(() => ctrl.abort(), 5000);
                 try {
-                    const ctrl = new AbortController();
-                    const timer = setTimeout(() => ctrl.abort(), 14000);
                     const resp = await fetch('https://text.pollinations.ai/openai', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         signal: ctrl.signal,
                         body: JSON.stringify({
-                            model: modelName,
+                            model: 'openai',
                             messages: [
                                 { role: 'system', content: systemPrompt },
                                 ...recentTurns
@@ -1802,24 +1805,34 @@
                         const text = data?.choices?.[0]?.message?.content;
                         if (text && text.trim()) return text.trim();
                     }
-                } catch (err) {}
-            }
+                } catch (e) { clearTimeout(timer); }
+                throw new Error('post-failed');
+            })();
 
-            // 3. Fallback Cloud Endpoint สำรอง
-            try {
+            const getPromise = (async () => {
                 const ctrl2 = new AbortController();
-                const timer2 = setTimeout(() => ctrl2.abort(), 10000);
-                const shortSys = systemPrompt.slice(0, 750);
-                const url = `https://text.pollinations.ai/${encodeURIComponent(question)}?model=openai&system=${encodeURIComponent(shortSys)}`;
-                const resp2 = await fetch(url, { signal: ctrl2.signal });
-                clearTimeout(timer2);
-                if (resp2.ok) {
-                    const text2 = await resp2.text();
-                    if (text2 && text2.trim()) return text2.trim();
-                }
-            } catch (err2) {}
+                const timer2 = setTimeout(() => ctrl2.abort(), 5000);
+                try {
+                    const shortSys = systemPrompt.slice(0, 500);
+                    const url = `https://text.pollinations.ai/${encodeURIComponent(question)}?model=openai&system=${encodeURIComponent(shortSys)}`;
+                    const resp2 = await fetch(url, { signal: ctrl2.signal });
+                    clearTimeout(timer2);
+                    if (resp2.ok) {
+                        const text2 = await resp2.text();
+                        if (text2 && text2.trim()) return text2.trim();
+                    }
+                } catch (e2) { clearTimeout(timer2); }
+                throw new Error('get-failed');
+            })();
 
-            return null;
+            try {
+                if (typeof Promise.any === 'function') {
+                    return await Promise.any([postPromise, getPromise]);
+                }
+                return await postPromise;
+            } catch (errAll) {
+                return null;
+            }
         }
 
         async function askSmartFarmAI(sourceInputId, presetQuestionText) {
@@ -1954,6 +1967,29 @@
                 renderAiChatMessages();
                 renderAiLiveDiagnostics();
                 speakAiText('จัดทำเอกสารรายงานฉบับสมบูรณ์ให้เรียบร้อยแล้วครับ');
+                return;
+            }
+
+            // คำสั่งจัดการฟาร์ม/ต้นไม้/โรคพืชแบบ 0 วินาที (ไม่ต้องรอ Cloud)
+            const isInstantFarmCommand =
+                qLower.includes('ลบต้น') || qLower.includes('ลบแปลง') || qLower.includes('ลบกราฟ') ||
+                qLower.includes('กู้คืน') || qLower.includes('เพิ่มต้น') || qLower.includes('ปลูกต้น') ||
+                qLower.includes('เปิดน้ำ') || qLower.includes('รดน้ำ') ||
+                qLower.includes('เปลี่ยนธีม') || qLower.includes('เปลี่ยนสี') ||
+                qLower.includes('ใบเหลือง') || qLower.includes('ใบไหม้') || qLower.includes('รากเน่า') ||
+                qLower.includes('วินิจฉัยโรค') || Boolean(findTargetPlotFromQuestion(qLower));
+
+            if (isInstantFarmCommand) {
+                const instantFarmHtml = buildLocalSmartFarmAiResponse(question);
+                aiChatHistory.push({
+                    role: 'ai',
+                    time: getCurrentTimeShort(),
+                    plainText: instantFarmHtml.replace(/<[^>]+>/g, ' '),
+                    html: instantFarmHtml
+                });
+                renderAiChatMessages();
+                renderAiLiveDiagnostics();
+                speakAiText(instantFarmHtml);
                 return;
             }
 

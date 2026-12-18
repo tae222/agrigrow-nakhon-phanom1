@@ -49,6 +49,14 @@
         let skyNightTex3D = null;
         let shadowsEnabled3D = false;
 
+        // Drone / Free Fly Mode State
+        let isFlyMode3D = false;
+        let flyPos3D = { x: 0, y: 5.5, z: 16 };
+        let flyYaw3D = 0;
+        let flyPitch3D = -0.25;
+        let flyKeys3D = {};
+        let flyBtnFlags3D = { forward: false, backward: false, left: false, right: false, up: false, down: false };
+
         function initOrResize3DFarm() {
             const container = document.getElementById('threeCanvasContainer');
             if (!container || typeof THREE === 'undefined') return;
@@ -66,18 +74,22 @@
                 threeRenderer.setSize(w, h);
                 threeRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
                 threeRenderer.shadowMap.enabled = false;
+                if (typeof THREE.ACESFilmicToneMapping !== 'undefined') {
+                    threeRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+                    threeRenderer.toneMappingExposure = 0.88;
+                }
                 container.innerHTML = '';
                 container.appendChild(threeRenderer.domElement);
 
-                // Bright Morning Sunlight & Sky Hemisphere Lighting
-                ambientLight3D = new THREE.AmbientLight(0xffffff, 1.2);
+                // Balanced Natural Morning Sunlight (ไม่สว่างจ้าเกินไป)
+                ambientLight3D = new THREE.AmbientLight(0xffffff, 0.52);
                 threeScene.add(ambientLight3D);
 
-                hemiLight3D = new THREE.HemisphereLight(0xe0f2fe, 0x86efac, 1.05);
+                hemiLight3D = new THREE.HemisphereLight(0xbae6fd, 0x3f6212, 0.58);
                 hemiLight3D.position.set(0, 35, 0);
                 threeScene.add(hemiLight3D);
 
-                dirLight3D = new THREE.DirectionalLight(0xfffbeb, 1.55);
+                dirLight3D = new THREE.DirectionalLight(0xfff7ed, 1.05);
                 dirLight3D.position.set(18, 28, 16);
                 dirLight3D.castShadow = false;
                 threeScene.add(dirLight3D);
@@ -136,7 +148,7 @@
 
                 const grass = new THREE.Mesh(
                     new THREE.BoxGeometry(28.4, 0.24, 22.4),
-                    new THREE.MeshLambertMaterial({ color: 0x4ade80 })
+                    new THREE.MeshLambertMaterial({ color: 0x22c55e })
                 );
                 grass.position.y = -0.02;
                 threeScene.add(grass);
@@ -403,7 +415,7 @@
                     console.error('Scenic environment failed, using basic scene:', scenicErr);
                 }
 
-                // Pointer & Touch Orbit Controls
+                // Pointer & Touch Orbit + Free-Fly Controls
                 const domEl = threeRenderer.domElement;
                 domEl.addEventListener('mousedown', e => {
                     isDragging3D = true;
@@ -416,15 +428,27 @@
                     const dx = e.clientX - prevMouse3D.x;
                     const dy = e.clientY - prevMouse3D.y;
                     prevMouse3D = { x: e.clientX, y: e.clientY };
-                    camTheta -= dx * 0.008;
-                    camPhi = Math.max(0.25, Math.min(1.42, camPhi - dy * 0.007));
+                    if (isFlyMode3D) {
+                        flyYaw3D -= dx * 0.0055;
+                        flyPitch3D = Math.max(-1.35, Math.min(1.15, flyPitch3D - dy * 0.0055));
+                    } else {
+                        camTheta -= dx * 0.008;
+                        camPhi = Math.max(0.25, Math.min(1.42, camPhi - dy * 0.007));
+                    }
                 });
                 domEl.addEventListener('wheel', e => {
                     e.preventDefault();
-                    targetCamRadius = Math.max(9, Math.min(42, targetCamRadius + e.deltaY * 0.015));
+                    if (isFlyMode3D) {
+                        const step = -e.deltaY * 0.015;
+                        flyPos3D.x += Math.sin(flyYaw3D) * Math.cos(flyPitch3D) * step;
+                        flyPos3D.y = Math.max(0.9, Math.min(35, flyPos3D.y + Math.sin(flyPitch3D) * step));
+                        flyPos3D.z += Math.cos(flyYaw3D) * Math.cos(flyPitch3D) * step;
+                    } else {
+                        targetCamRadius = Math.max(9, Math.min(42, targetCamRadius + e.deltaY * 0.015));
+                    }
                 }, { passive: false });
 
-                // Touch support for mobile
+                // Touch support for mobile (Orbit + Fly look)
                 domEl.addEventListener('touchstart', e => {
                     if (e.touches.length === 1) {
                         isDragging3D = true;
@@ -438,9 +462,29 @@
                     const dx = e.touches[0].clientX - prevMouse3D.x;
                     const dy = e.touches[0].clientY - prevMouse3D.y;
                     prevMouse3D = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-                    camTheta -= dx * 0.008;
-                    camPhi = Math.max(0.25, Math.min(1.42, camPhi - dy * 0.007));
+                    if (isFlyMode3D) {
+                        flyYaw3D -= dx * 0.0055;
+                        flyPitch3D = Math.max(-1.35, Math.min(1.15, flyPitch3D - dy * 0.0055));
+                    } else {
+                        camTheta -= dx * 0.008;
+                        camPhi = Math.max(0.25, Math.min(1.42, camPhi - dy * 0.007));
+                    }
                 }, { passive: true });
+
+                // Keyboard controls for Fly Mode (WASD / Arrow keys / Space / Shift / E / Q)
+                window.addEventListener('keydown', e => {
+                    if (!isFlyMode3D) return;
+                    const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+                    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+                    const k = e.key.toLowerCase();
+                    if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) {
+                        e.preventDefault();
+                    }
+                    flyKeys3D[k] = true;
+                });
+                window.addEventListener('keyup', e => {
+                    flyKeys3D[e.key.toLowerCase()] = false;
+                });
 
                 window.addEventListener('resize', () => {
                     if (!threeRenderer || !threeCamera) return;
@@ -523,8 +567,8 @@
                 dirLight3D.shadow.bias = -0.0006;
             }
 
-            // 3) พื้นที่รอบเกาะฟาร์ม: ทุ่งหญ้ากว้าง + แม่น้ำโขงกว้างด้านหน้า
-            const meadow = new THREE.Mesh(new THREE.PlaneGeometry(320, 320), new THREE.MeshLambertMaterial({ color: 0x84cc16 }));
+            // 3) พื้นที่รอบเกาะฟาร์ม: ทุ่งหญ้ากว้าง (สีเขียวธรรมชาติไม่แสบตา) + แม่น้ำโขงกว้างด้านหน้า
+            const meadow = new THREE.Mesh(new THREE.PlaneGeometry(320, 320), new THREE.MeshLambertMaterial({ color: 0x4d7c0f }));
             meadow.rotation.x = -Math.PI / 2;
             meadow.position.y = -1.4;
             threeScene.add(meadow);
@@ -756,21 +800,53 @@
 
                 clock3D += 0.025;
 
-                if (autoRotate3D && !isDragging3D) {
-                    camTheta += 0.0028;
+                if (isFlyMode3D) {
+                    const fwdX = Math.sin(flyYaw3D);
+                    const fwdZ = Math.cos(flyYaw3D);
+                    const rightX = Math.cos(flyYaw3D);
+                    const rightZ = -Math.sin(flyYaw3D);
+                    const spd = 0.22;
+
+                    const goFwd = flyKeys3D['w'] || flyKeys3D['arrowup'] || flyBtnFlags3D.forward;
+                    const goBack = flyKeys3D['s'] || flyKeys3D['arrowdown'] || flyBtnFlags3D.backward;
+                    const goLeft = flyKeys3D['a'] || flyKeys3D['arrowleft'] || flyBtnFlags3D.left;
+                    const goRight = flyKeys3D['d'] || flyKeys3D['arrowright'] || flyBtnFlags3D.right;
+                    const goUp = flyKeys3D['e'] || flyKeys3D[' '] || flyBtnFlags3D.up;
+                    const goDown = flyKeys3D['q'] || flyKeys3D['shift'] || flyBtnFlags3D.down;
+
+                    if (goFwd) { flyPos3D.x += fwdX * spd; flyPos3D.z += fwdZ * spd; }
+                    if (goBack) { flyPos3D.x -= fwdX * spd; flyPos3D.z -= fwdZ * spd; }
+                    if (goLeft) { flyPos3D.x += rightX * spd; flyPos3D.z += rightZ * spd; }
+                    if (goRight) { flyPos3D.x -= rightX * spd; flyPos3D.z -= rightZ * spd; }
+                    if (goUp) { flyPos3D.y += spd * 0.85; }
+                    if (goDown) { flyPos3D.y -= spd * 0.85; }
+
+                    flyPos3D.x = Math.max(-42, Math.min(42, flyPos3D.x));
+                    flyPos3D.y = Math.max(0.9, Math.min(34, flyPos3D.y));
+                    flyPos3D.z = Math.max(-42, Math.min(42, flyPos3D.z));
+
+                    threeCamera.position.set(flyPos3D.x, flyPos3D.y, flyPos3D.z);
+                    const lookX = flyPos3D.x + Math.sin(flyYaw3D) * Math.cos(flyPitch3D) * 8;
+                    const lookY = flyPos3D.y + Math.sin(flyPitch3D) * 8;
+                    const lookZ = flyPos3D.z + Math.cos(flyYaw3D) * Math.cos(flyPitch3D) * 8;
+                    threeCamera.lookAt(lookX, lookY, lookZ);
+                } else {
+                    if (autoRotate3D && !isDragging3D) {
+                        camTheta += 0.0028;
+                    }
+
+                    // Smooth Damped Camera Transition
+                    camRadius += (targetCamRadius - camRadius) * 0.10;
+                    camTarget.x += (desiredCamTarget.x - camTarget.x) * 0.10;
+                    camTarget.y += (desiredCamTarget.y - camTarget.y) * 0.10;
+                    camTarget.z += (desiredCamTarget.z - camTarget.z) * 0.10;
+
+                    // Update camera position from spherical coordinates
+                    threeCamera.position.x = camTarget.x + camRadius * Math.sin(camPhi) * Math.sin(camTheta);
+                    threeCamera.position.y = camTarget.y + camRadius * Math.cos(camPhi);
+                    threeCamera.position.z = camTarget.z + camRadius * Math.sin(camPhi) * Math.cos(camTheta);
+                    threeCamera.lookAt(camTarget.x, camTarget.y, camTarget.z);
                 }
-
-                // Smooth Damped Camera Transition
-                camRadius += (targetCamRadius - camRadius) * 0.10;
-                camTarget.x += (desiredCamTarget.x - camTarget.x) * 0.10;
-                camTarget.y += (desiredCamTarget.y - camTarget.y) * 0.10;
-                camTarget.z += (desiredCamTarget.z - camTarget.z) * 0.10;
-
-                // Update camera position from spherical coordinates
-                threeCamera.position.x = camTarget.x + camRadius * Math.sin(camPhi) * Math.sin(camTheta);
-                threeCamera.position.y = camTarget.y + camRadius * Math.cos(camPhi);
-                threeCamera.position.z = camTarget.z + camRadius * Math.sin(camPhi) * Math.cos(camTheta);
-                threeCamera.lookAt(camTarget.x, camTarget.y, camTarget.z);
 
                 // Animate IoT Weather Station Anemometer Rotor
                 if (windTurbineRotor3D) {
@@ -1469,10 +1545,10 @@
                     if (btn) btn.textContent = '🌙 แสงบรรยากาศ: กลางคืน + ไฟปลูกพืช LED';
                 } else {
                     threeScene.background = new THREE.Color(0xdbeafe);
-                    threeScene.fog = new THREE.FogExp2(0xe0f2fe, 0.005);
-                    ambientLight3D.intensity = 1.2;
-                    if (hemiLight3D) hemiLight3D.intensity = 1.05;
-                    dirLight3D.intensity = 1.55;
+                    threeScene.fog = new THREE.FogExp2(0xdbeafe, 0.0046);
+                    ambientLight3D.intensity = 0.52;
+                    if (hemiLight3D) hemiLight3D.intensity = 0.58;
+                    dirLight3D.intensity = 1.05;
                     greenhouseLight3D.intensity = 0.0;
                     if (sunMesh3D) sunMesh3D.visible = true;
                     applyScenicNightState(false);
@@ -1482,7 +1558,45 @@
                     if (btn) btn.textContent = '☀️ แสงบรรยากาศ: กลางวัน';
                 }
             }
-            showToast(isNightMode3D ? 'สลับเป็นโหมดกลางคืน + เปิดไฟโรงเรือน LED และไฟทางเดิน 3 มิติ' : 'สลับเป็นโหมดแสงอาทิตย์ตอนเช้าสว่างสดใส');
+            showToast(isNightMode3D ? 'สลับเป็นโหมดกลางคืน + เปิดไฟโรงเรือน LED และไฟทางเดิน 3 มิติ' : 'สลับเป็นโหมดแสงกลางวันนุ่มนวลสบายตา');
+        }
+
+        function setFlyMoveFlag(dir, isDown) {
+            if (dir in flyBtnFlags3D) {
+                flyBtnFlags3D[dir] = Boolean(isDown);
+            }
+        }
+
+        function toggle3DFlyMode(forceState) {
+            isFlyMode3D = typeof forceState === 'boolean' ? forceState : !isFlyMode3D;
+            const btn = document.getElementById('btn3DFlyMode');
+            const hud = document.getElementById('fly3DControlHud');
+            if (isFlyMode3D && threeCamera) {
+                autoRotate3D = false;
+                flyPos3D = {
+                    x: threeCamera.position.x,
+                    y: Math.max(1.5, threeCamera.position.y),
+                    z: threeCamera.position.z
+                };
+                const dx = camTarget.x - flyPos3D.x;
+                const dy = camTarget.y - flyPos3D.y;
+                const dz = camTarget.z - flyPos3D.z;
+                const distXZ = Math.sqrt(dx * dx + dz * dz) || 1;
+                flyYaw3D = Math.atan2(dx, dz);
+                flyPitch3D = Math.max(-1.2, Math.min(1.0, Math.atan2(dy, distXZ)));
+            }
+            if (btn) {
+                btn.textContent = isFlyMode3D ? '✈️ โหมดบินสำรวจ: เปิด (กดเพื่อกลับ)' : '✈️ โหมดบินสำรวจ: ปิด';
+                btn.className = isFlyMode3D
+                    ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold px-3.5 py-2 rounded-xl transition shadow-lg ring-2 ring-amber-200'
+                    : 'bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold px-3.5 py-2 rounded-xl transition shadow';
+            }
+            if (hud) {
+                hud.classList.toggle('hidden', !isFlyMode3D);
+            }
+            showToast(isFlyMode3D
+                ? '✈️ เปิดโหมดบินสำรวจ 3 มิติแล้ว! ใช้ WASD/ลูกศร หรือปุ่มบนจอ + ลากหันมุมกล้อง 360° ได้เลย'
+                : '🔄 กลับมาที่โหมดหมุนรอบฟาร์ม (Orbit) แล้ว');
         }
 
         function toggle3DAutoRotate() {
@@ -1535,6 +1649,9 @@
         }
 
         function focus3DCamera(zoneIdx) {
+            if (isFlyMode3D) {
+                toggle3DFlyMode(false);
+            }
             currentFocusedZone = zoneIdx || 0;
             const coords = [
                 { x: 0, z: 0, r: 26 },

@@ -1162,6 +1162,9 @@
                             <p class="text-xs text-slate-300">หมุนมุมกล้อง 360° ซูมเข้า-ออก และติดตามการเติบโตของแปลงปลูก</p>
                         </div>
                         <div class="flex flex-wrap items-center gap-2">
+                            <button type="button" id="btn3DFlyMode" onclick="toggle3DFlyMode()" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold px-3.5 py-2 rounded-xl transition shadow">
+                                ✈️ โหมดบินสำรวจ: ปิด
+                            </button>
                             <button type="button" id="btn3DGreenhouse" onclick="toggle3DGreenhouseFrame()" class="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 text-xs font-bold px-3 py-2 rounded-xl transition">
                                 🏛️ โครงโรงเรือน
                             </button>
@@ -1199,6 +1202,29 @@
                                         <option value="preset2">ชุดที่ 2: ไม้ป่ามีค่า & สมุนไพร (ประดู่ป่า / ชิงชัน / มะค่าโมง / กฤษณา)</option>
                                         <option value="preset3">ชุดที่ 3: ไม้ผลยืนต้นยอดนิยม (มะม่วงอกร่อง / ขนุน / มะพร้าว / ส้มโอ)</option>
                                     </select>
+                                </div>
+                            </div>
+
+                            <!-- On-Screen Drone Fly Control HUD (Works on both Desktop & Mobile Touch) -->
+                            <div id="fly3DControlHud" class="hidden absolute bottom-16 left-3 right-3 flex flex-wrap items-end justify-between gap-2 pointer-events-none z-10">
+                                <div class="pointer-events-auto bg-slate-950/85 backdrop-blur-md border border-emerald-400/40 rounded-2xl p-2 text-white shadow-xl">
+                                    <div class="text-[10px] font-extrabold text-emerald-300 mb-1 text-center">✈️ บังคับทิศทางบิน (WASD / แตะค้าง)</div>
+                                    <div class="grid grid-cols-3 gap-1 w-36 text-xs font-extrabold">
+                                        <div></div>
+                                        <button type="button" onpointerdown="setFlyMoveFlag('forward', true)" onpointerup="setFlyMoveFlag('forward', false)" onpointerleave="setFlyMoveFlag('forward', false)" class="bg-emerald-600 active:bg-emerald-400 py-1.5 rounded-lg select-none">▲ หน้า</button>
+                                        <div></div>
+                                        <button type="button" onpointerdown="setFlyMoveFlag('left', true)" onpointerup="setFlyMoveFlag('left', false)" onpointerleave="setFlyMoveFlag('left', false)" class="bg-slate-700 active:bg-emerald-500 py-1.5 rounded-lg select-none">◀ ซ้าย</button>
+                                        <button type="button" onpointerdown="setFlyMoveFlag('backward', true)" onpointerup="setFlyMoveFlag('backward', false)" onpointerleave="setFlyMoveFlag('backward', false)" class="bg-slate-700 active:bg-emerald-500 py-1.5 rounded-lg select-none">▼ ถอย</button>
+                                        <button type="button" onpointerdown="setFlyMoveFlag('right', true)" onpointerup="setFlyMoveFlag('right', false)" onpointerleave="setFlyMoveFlag('right', false)" class="bg-slate-700 active:bg-emerald-500 py-1.5 rounded-lg select-none">ขวา ▶</button>
+                                    </div>
+                                </div>
+                                <div class="pointer-events-auto bg-slate-950/85 backdrop-blur-md border border-sky-400/40 rounded-2xl p-2 text-white shadow-xl flex flex-col gap-1">
+                                    <div class="text-[10px] font-extrabold text-sky-300 text-center">ระดับความสูง (E/Q)</div>
+                                    <div class="flex gap-1.5 text-xs font-extrabold">
+                                        <button type="button" onpointerdown="setFlyMoveFlag('up', true)" onpointerup="setFlyMoveFlag('up', false)" onpointerleave="setFlyMoveFlag('up', false)" class="bg-sky-600 active:bg-sky-400 px-3 py-1.5 rounded-lg select-none">⬆ บินขึ้น</button>
+                                        <button type="button" onpointerdown="setFlyMoveFlag('down', true)" onpointerup="setFlyMoveFlag('down', false)" onpointerleave="setFlyMoveFlag('down', false)" class="bg-slate-700 active:bg-sky-500 px-3 py-1.5 rounded-lg select-none">⬇ บินลง</button>
+                                    </div>
+                                    <div class="text-[10px] text-slate-300 text-center">ลากจอบนฟาร์มเพื่อหันกล้อง 360°</div>
                                 </div>
                             </div>
 
