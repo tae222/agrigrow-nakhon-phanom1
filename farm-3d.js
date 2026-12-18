@@ -417,6 +417,9 @@
 
                 // Pointer & Touch Orbit + Free-Fly Controls
                 const domEl = threeRenderer.domElement;
+                domEl.style.touchAction = 'none';
+                let lastPinchDist3D = 0;
+
                 domEl.addEventListener('mousedown', e => {
                     isDragging3D = true;
                     autoRotate3D = false;
@@ -448,42 +451,87 @@
                     }
                 }, { passive: false });
 
-                // Touch support for mobile (Orbit + Fly look)
+                // Touch support for mobile (1-finger look/orbit + 2-finger pinch zoom)
                 domEl.addEventListener('touchstart', e => {
                     if (e.touches.length === 1) {
                         isDragging3D = true;
                         autoRotate3D = false;
+                        lastPinchDist3D = 0;
                         prevMouse3D = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+                    } else if (e.touches.length === 2) {
+                        isDragging3D = false;
+                        const dx = e.touches[0].clientX - e.touches[1].clientX;
+                        const dy = e.touches[0].clientY - e.touches[1].clientY;
+                        lastPinchDist3D = Math.hypot(dx, dy);
                     }
-                }, { passive: true });
-                window.addEventListener('touchend', () => { isDragging3D = false; });
-                window.addEventListener('touchmove', e => {
+                }, { passive: false });
+                window.addEventListener('touchend', () => { isDragging3D = false; lastPinchDist3D = 0; });
+                window.addEventListener('touchcancel', () => { isDragging3D = false; lastPinchDist3D = 0; });
+                domEl.addEventListener('touchmove', e => {
+                    if (e.touches.length === 2) {
+                        e.preventDefault();
+                        const dx = e.touches[0].clientX - e.touches[1].clientX;
+                        const dy = e.touches[0].clientY - e.touches[1].clientY;
+                        const dist = Math.hypot(dx, dy);
+                        if (lastPinchDist3D > 0) {
+                            const delta = lastPinchDist3D - dist;
+                            if (isFlyMode3D) {
+                                const step = -delta * 0.05;
+                                flyPos3D.x += Math.sin(flyYaw3D) * Math.cos(flyPitch3D) * step;
+                                flyPos3D.y = Math.max(0.9, Math.min(35, flyPos3D.y + Math.sin(flyPitch3D) * step));
+                                flyPos3D.z += Math.cos(flyYaw3D) * Math.cos(flyPitch3D) * step;
+                            } else {
+                                targetCamRadius = Math.max(9, Math.min(42, targetCamRadius + delta * 0.06));
+                            }
+                        }
+                        lastPinchDist3D = dist;
+                        return;
+                    }
                     if (!isDragging3D || e.touches.length !== 1) return;
+                    e.preventDefault();
                     const dx = e.touches[0].clientX - prevMouse3D.x;
                     const dy = e.touches[0].clientY - prevMouse3D.y;
                     prevMouse3D = { x: e.touches[0].clientX, y: e.touches[0].clientY };
                     if (isFlyMode3D) {
-                        flyYaw3D -= dx * 0.0055;
-                        flyPitch3D = Math.max(-1.35, Math.min(1.15, flyPitch3D - dy * 0.0055));
+                        flyYaw3D -= dx * 0.0065;
+                        flyPitch3D = Math.max(-1.35, Math.min(1.15, flyPitch3D - dy * 0.0065));
                     } else {
                         camTheta -= dx * 0.008;
                         camPhi = Math.max(0.25, Math.min(1.42, camPhi - dy * 0.007));
                     }
-                }, { passive: true });
+                }, { passive: false });
 
-                // Keyboard controls for Fly Mode (WASD / Arrow keys / Space / Shift / E / Q)
+                // Keyboard controls for Fly Mode (ใช้ e.code เพื่อให้กด WASD ได้แม้แป้นพิมพ์เป็นภาษาไทย!)
+                const FLY_ACTIVATE_CODES = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyQ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+                const FLY_PREVENT_CODES = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'];
                 window.addEventListener('keydown', e => {
-                    if (!isFlyMode3D) return;
+                    const view3DEl = document.getElementById('view3D');
+                    if (!view3DEl || view3DEl.classList.contains('hidden')) return;
                     const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
                     if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
-                    const k = e.key.toLowerCase();
-                    if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) {
+
+                    const code = e.code || '';
+                    if (code === 'Escape' && isFlyMode3D) {
+                        toggle3DFlyMode(false);
+                        return;
+                    }
+                    if (!isFlyMode3D && FLY_ACTIVATE_CODES.includes(code)) {
+                        toggle3DFlyMode(true);
+                    }
+                    if (!isFlyMode3D) return;
+                    if (FLY_PREVENT_CODES.includes(code)) {
                         e.preventDefault();
                     }
-                    flyKeys3D[k] = true;
+                    flyKeys3D[code] = true;
+                    flyKeys3D[e.key.toLowerCase()] = true;
                 });
                 window.addEventListener('keyup', e => {
+                    if (e.code) flyKeys3D[e.code] = false;
                     flyKeys3D[e.key.toLowerCase()] = false;
+                });
+                window.addEventListener('blur', () => {
+                    flyKeys3D = {};
+                    Object.keys(flyBtnFlags3D).forEach(k => { flyBtnFlags3D[k] = false; });
                 });
 
                 window.addEventListener('resize', () => {
@@ -807,12 +855,12 @@
                     const rightZ = -Math.sin(flyYaw3D);
                     const spd = 0.22;
 
-                    const goFwd = flyKeys3D['w'] || flyKeys3D['arrowup'] || flyBtnFlags3D.forward;
-                    const goBack = flyKeys3D['s'] || flyKeys3D['arrowdown'] || flyBtnFlags3D.backward;
-                    const goLeft = flyKeys3D['a'] || flyKeys3D['arrowleft'] || flyBtnFlags3D.left;
-                    const goRight = flyKeys3D['d'] || flyKeys3D['arrowright'] || flyBtnFlags3D.right;
-                    const goUp = flyKeys3D['e'] || flyKeys3D[' '] || flyBtnFlags3D.up;
-                    const goDown = flyKeys3D['q'] || flyKeys3D['shift'] || flyBtnFlags3D.down;
+                    const goFwd = flyKeys3D['KeyW'] || flyKeys3D['ArrowUp'] || flyKeys3D['w'] || flyKeys3D['arrowup'] || flyBtnFlags3D.forward;
+                    const goBack = flyKeys3D['KeyS'] || flyKeys3D['ArrowDown'] || flyKeys3D['s'] || flyKeys3D['arrowdown'] || flyBtnFlags3D.backward;
+                    const goLeft = flyKeys3D['KeyA'] || flyKeys3D['ArrowLeft'] || flyKeys3D['a'] || flyKeys3D['arrowleft'] || flyBtnFlags3D.left;
+                    const goRight = flyKeys3D['KeyD'] || flyKeys3D['ArrowRight'] || flyKeys3D['d'] || flyKeys3D['arrowright'] || flyBtnFlags3D.right;
+                    const goUp = flyKeys3D['KeyE'] || flyKeys3D['Space'] || flyKeys3D['e'] || flyKeys3D[' '] || flyBtnFlags3D.up;
+                    const goDown = flyKeys3D['KeyQ'] || flyKeys3D['ShiftLeft'] || flyKeys3D['ShiftRight'] || flyKeys3D['q'] || flyKeys3D['shift'] || flyBtnFlags3D.down;
 
                     if (goFwd) { flyPos3D.x += fwdX * spd; flyPos3D.z += fwdZ * spd; }
                     if (goBack) { flyPos3D.x -= fwdX * spd; flyPos3D.z -= fwdZ * spd; }
